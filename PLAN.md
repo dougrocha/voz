@@ -339,13 +339,13 @@ odin build . -out:voz.exe -o:speed -subsystem:windows -resource:ui/resources.rc
 ## 12. Decisions
 
 - **Output:** mono. VB-Cable presents it to apps.
-- **Output route:** VB-Cable for v1. Keep `audio/` isolated so a later backend can replace it. Long term: our own virtual cable driver (PortCls/WaveRT from the SysVAD sample, C/WDK, test-signed for personal use). That removes the third-party dependency, the cable's extra buffer, and the second clock.
+- **Output route:** VB-Cable, permanently. voz should stay easy to download and share. A driver of our own would need Microsoft attestation signing (an EV certificate plus Partner Center) to load on other people's machines. If one gets written, it's a separate learning project (PortCls/WaveRT from the SysVAD sample, test-signed), not part of voz. `audio/` stays isolated regardless.
 - **RNNoise:** deferred. The chain keeps room for one more stage.
 - **Hotkeys:** plumbing only in v1 (`Hotkey_Action` enum, `WM_HOTKEY` dispatch, config fields). Nothing is registered by default.
 
 ## 13. Known caveats
 
-- **Clock drift:** the mic and VB-Cable run on separate clocks. miniaudio's WASAPI duplex bridges them with a ring buffer and doesn't compensate, so expect an occasional glitch over long sessions. Count it in `Meters.xruns`. If it matters, add drift compensation, or switch to our own driver.
+- **Clock drift:** the mic and VB-Cable run on separate clocks. miniaudio's WASAPI duplex bridges them with a ring buffer and doesn't compensate, so expect an occasional glitch over long sessions. miniaudio doesn't report these to the callback, so `Meters.xruns` stays at 0 for now. Revisit only if it's audible. Real compensation would need separate capture and playback devices plus adaptive resampling, which means a third thread.
 - **Sample rate:** "no conversion" holds only if Windows has both endpoints at 48 kHz. Otherwise miniaudio resamples in the callback (cheap linear SRC).
 - **Device loss:** miniaudio has no "lost" notification. A `stopped` notification we didn't request is treated as lost.
 - **Allocation:** miniaudio mallocs inside `device_init`, so a device restart allocates. That's outside our code and happens only on device change, never in the callback.
