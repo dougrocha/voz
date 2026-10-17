@@ -24,4 +24,11 @@ odin build . -out:voz.exe -o:speed -subsystem:windows -resource:ui/resources.rc
 
 Offline DSP/config tests (any OS): `odin test tests`
 
+UI preview off Windows (renders the real panel to PNG with stb_truetype; build the stb libs once with
+`$ODIN_ROOT/vendor/stb/src/build_stb.sh`):
+
+```
+odin run tools/snapshot -o:speed -- <out_dir> <regular.ttf> <semibold.ttf> [scale]
+```
+
 Design and budgets: [PLAN.md](PLAN.md).

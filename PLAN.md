@@ -236,62 +236,45 @@ Format: `key = value` lines, unknown keys ignored, missing keys keep defaults.
 
 ---
 
-## 8. ui — native Win32, tray-first
+## 8. ui: custom-drawn, WinUI 3 style
 
-```odin
-package ui
+Native common controls were replaced by our own Fluent-style UI (v2). Everything inside the window is drawn by us, on the CPU, into one 32-bit DIB that is `BitBlt`ed on `WM_PAINT`. No GPU, no frameworks. The tray icon and its menu stay native.
 
-import win "core:sys/windows"
+| File | Portable | Role |
+|---|---|---|
+| `ui/draw.odin` | yes | `Canvas` (BGRA), antialiased shapes by signed-distance coverage: rounded rects, borders, shadows, lines, chevrons, hatch. Solid interiors are plain stores; borders scan only near their edges. |
+| `ui/text.odin` | yes | Glyph cache: a fixed 512² 8-bit atlas plus an open-addressed table. Glyphs are rasterized on first use and shelf-packed; the cache resets when full and on DPI change. |
+| `ui/font_windows.odin` | Windows | GDI `GetGlyphOutlineW` (GGO_GRAY8) into our scratch buffer: hinted Segoe UI Variable (falling back to Segoe UI), with real Semibold. No allocation. |
+| `ui/font_stb.odin` | off-Windows | stb_truetype backend, used only by `tools/snapshot`. |
+| `ui/widgets.odin` | yes | Theme tokens (light and dark) and immediate-mode widgets: slider, ToggleSwitch, dropdown, list popup, nav card, back header. |
+| `ui/panel.odin` | yes | The voz window: the level meter on the left, and Main or Advanced pages on the right. |
+| `ui/ui_windows.odin` | Windows | Window, DIB, mouse input, DPI, theme, tray, device reconcile, save, hotkeys. |
 
-Control_ID :: enum u16 {
-	Bypass, Input_Gain,
-	Highpass_On, Highpass_Hz,
-	Gate_On, Gate_Thresh, Gate_Release,
-	EQ_Band0_Gain, EQ_Band1_Gain, EQ_Band2_Gain, EQ_Band3_Gain,
-	Comp_On, Comp_Thresh, Comp_Ratio, Comp_Makeup,
-	Output_Gain,
-	Capture_Device, Playback_Device,
-	Meter_In, Meter_Out, Meter_GR,
-}
+**Meter:**
+- **Bars:** the main bar is the input level, with a fast attack, a fall of about 24 dB/s, and a 1 s peak-hold tick. The bar is red above the compressor threshold and dimmed below the gate threshold. A thin accent bar shows the output level, and a red bar from the top shows gain reduction.
+- **Thresholds:** a red compressor line and an amber gate line, each with a value pill. Drag one (in 0.5 dB steps) or use the mouse wheel to set that threshold directly.
 
-App :: struct {
-	hinst:     win.HINSTANCE,
-	hwnd:      win.HWND,                          // settings window (hidden by default)
-	controls:  [Control_ID]win.HWND,
-	tray:      win.NOTIFYICONDATAW,
-	visible:   bool,
+**Theme:**
+- Light or dark follows `AppsUseLightTheme`. The accent comes from `AccentPalette` (Light2 on dark, Dark1 on light).
+- The title bar goes dark via `DWMWA_USE_IMMERSIVE_DARK_MODE`, and its colour matches the background via `DWMWA_CAPTION_COLOR`.
+- Changes are picked up live on `WM_SETTINGCHANGE("ImmersiveColorSet")` and `WM_DWMCOLORIZATIONCOLORCHANGED`.
 
-	cfg:       config.Config,                     // UI-owned copy of params
-	devices:   audio.Device_List,
-	engine:    ^audio.Engine,
-	exchange:  ^shared.Param_Exchange,
-	meters:    ^shared.Meters,
-	save_pending: bool,
-}
+**Repaint policy:**
+- **Input:** a full frame on mouse and wheel events.
+- **Meter tick:** 30 Hz, only while the window is visible, redrawing just the meter card's clip rect.
+- **Hidden:** no timer runs and the DIB is freed, so hidden in the tray means zero wakeups and no pixel memory.
 
-ui_init     :: proc(app: ^App) -> bool            // register class, create window + controls, tray icon
-ui_run      :: proc(app: ^App) -> int             // GetMessageW loop; returns exit code
-ui_shutdown :: proc(app: ^App)
+**Measured on Linux, `-o:speed`:**
 
-@(private) wnd_proc        :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPARAM) -> win.LRESULT
-@(private) create_controls :: proc(app: ^App)
-@(private) controls_from_params :: proc(app: ^App)                 // Params → slider positions
-@(private) params_from_control  :: proc(app: ^App, id: Control_ID) // one control changed → Params, publish
-@(private) show_window     :: proc(app: ^App, show: bool)          // starts/stops meter timer
-@(private) tray_menu       :: proc(app: ^App)                      // Show, Bypass, Quit
-@(private) on_device_lost  :: proc(app: ^App)                      // re-enumerate, try restart
-```
+| Scale | Full frame | Meter tick |
+|---|---|---|
+| 100% | 0.5 ms | 0.15 ms |
+| 150% | 1.1 ms | 0.28 ms |
+| 200% | 1.8 ms | 0.40 ms (about 1.2% of a core while visible) |
 
-**Messages and timers**
-- `WM_HSCROLL` (trackbars), `WM_COMMAND` (checkboxes, combos) → `params_from_control` → `exchange_publish` → arm save timer.
-- `WM_TIMER` meter timer at ~30 Hz, **only while visible**; killed on hide → zero wakeups in tray.
-- `WM_TIMER` save timer, one-shot 1 s debounce.
-- `WM_APP_DEVICE_LOST` posted from the miniaudio notification callback.
-- `WM_APP_TRAY` → left-click toggles window, right-click opens `tray_menu`.
+**Preview:** `tools/snapshot` renders the real panel to PNG off Windows. It is how the UI gets reviewed without a Windows machine.
 
-Native look: Common Controls v6 manifest in `resources.rc`, `InitCommonControlsEx`, `DEFAULT_GUI_FONT` / system message font. No custom drawing except optional meter bars (plain `FillRect`).
-
----
+**Future option:** GPU-accelerated UI via veil (dougrocha/veil#44) once that has a 2D renderer. It isn't used now because a GPU device and driver cost tens of MB of working set, which a settings window doesn't justify.
 
 ## 9. main — lifetime
 
