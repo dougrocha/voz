@@ -7,5 +7,5 @@ built-in model are kept (no feature dumping, training, or x86 runtime dispatch).
 
 Build the static library once before `odin build`:
 
-- Windows (x64 Native Tools prompt): `vendor\rnnoise\build_rnnoise.bat` → `rnnoise.lib`
+- Windows (any prompt; finds Visual Studio itself): `vendor\rnnoise\build_rnnoise.bat` → `rnnoise.lib`
 - Linux/macOS (tests, snapshot): `sh vendor/rnnoise/build_rnnoise.sh` → `librnnoise.a`

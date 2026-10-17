@@ -16,7 +16,7 @@ Settings live in `%APPDATA%\voz\voz.ini`. To start with Windows, put a shortcut 
 ## Build
 
 Needs Visual Studio Build Tools ("Desktop development with C++": `cl.exe`, `link.exe`, `rc.exe`, Windows SDK)
-and [Odin](https://github.com/odin-lang/Odin/releases) on `PATH`. From an x64 Native Tools prompt:
+and [Odin](https://github.com/odin-lang/Odin/releases) on `PATH`. From any prompt in the repo:
 
 ```
 vendor\rnnoise\build_rnnoise.bat      (once: builds the noise suppression library)
