@@ -22,7 +22,12 @@ Params :: struct {
 	highpass_on:     bool,
 	highpass_hz:     f32,
 
+	ns_on:           bool,
+	ns_strength:     f32, // 0..1 dry/wet
+
 	gate_on:         bool,
+	gate_voice:      bool, // gate also requires speech (RNNoise VAD)
+	gate_voice_thresh: f32, // 0..1 voice probability
 	gate_thresh_db:  f32,
 	gate_floor_db:   f32,
 	gate_attack_ms:  f32,
@@ -49,7 +54,12 @@ params_default :: proc "contextless" () -> Params {
 		highpass_on     = true,
 		highpass_hz     = 80,
 
+		ns_on           = true,
+		ns_strength     = 1,
+
 		gate_on         = true,
+		gate_voice      = false,
+		gate_voice_thresh = 0.5,
 		gate_thresh_db  = -45,
 		gate_floor_db   = -60,
 		gate_attack_ms  = 1,
@@ -81,6 +91,23 @@ chain_apply_params :: proc "contextless" (ch: ^Chain, p: ^Params, fs: f32) {
 	ch.highpass_on = p.highpass_on
 	ch.gate_on     = p.gate_on
 	ch.comp_on     = p.comp_on
+
+	// Re-enabling suppression (or the voice gate) is how the user clears an overload suspension.
+	voice := p.gate_on && p.gate_voice
+	if (p.ns_on && !ch.ns_on) || (voice && !ch.gate.voice_mode) do ch.ns_suspended = false
+	run := ch.ns != nil && !ch.ns_suspended && (p.ns_on || voice)
+	if run && !ch.ns_run {
+		// Starting fresh: no stale audio from RNNoise's overlap buffers or the dry delay.
+		rnnoise_init(ch.ns, nil)
+		ch.ns_dry = {}
+		ch.ns_pos = 0
+		ch.gate.voice_open = false
+	}
+	ch.ns_on        = p.ns_on
+	ch.ns_run       = run
+	ch.ns_mix       = p.ns_on ? clamp(p.ns_strength, 0, 1) : 0
+	ch.voice_thresh = p.gate_voice_thresh
+	ch.gate.voice_mode = voice && run
 
 	ch.input_gain  = db_to_lin(p.input_gain_db)
 	ch.output_gain = db_to_lin(p.output_gain_db)
@@ -115,9 +142,10 @@ chain_apply_params :: proc "contextless" (ch: ^Chain, p: ^Params, fs: f32) {
 	c.rel          = time_coef(p.comp_release_ms, fs)
 }
 
-// First-time setup: coefficients + clean state.
-chain_init :: proc "contextless" (ch: ^Chain, p: ^Params, fs: f32) {
+// First-time setup: coefficients + clean state. ns: the engine's RNNoise state, or nil.
+chain_init :: proc "contextless" (ch: ^Chain, p: ^Params, fs: f32, ns: ^Denoise_State = nil) {
 	ch^ = {}
+	ch.ns = ns
 	chain_apply_params(ch, p, fs)
 	chain_reset_state(ch)
 }

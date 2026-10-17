@@ -63,7 +63,7 @@ main :: proc() {
 		}
 		// Settle the meter on a talking level.
 		for i in 0 ..< 40 {
-			model.stats = {in_peak = 0.28, out_peak = 0.33, gate_gain = 1, comp_gr_db = 6}
+			model.stats = {in_peak = 0.28, out_peak = 0.33, gate_gain = 1, comp_gr_db = 6, vad = 0.93}
 			if i == 10 do model.stats.in_peak = 0.45 // a peak for the hold tick
 			model.stats_new, model.dt = true, 1.0 / 30
 			ui.panel_frame(&u, &panel, &model)

@@ -72,7 +72,11 @@ KEYS := [?]Key{
 	{"input_gain_db",   .F32,  P + offset_of(dsp.Params, input_gain_db)},
 	{"highpass_on",     .Bool, P + offset_of(dsp.Params, highpass_on)},
 	{"highpass_hz",     .F32,  P + offset_of(dsp.Params, highpass_hz)},
+	{"ns_on",           .Bool, P + offset_of(dsp.Params, ns_on)},
+	{"ns_strength",     .F32,  P + offset_of(dsp.Params, ns_strength)},
 	{"gate_on",         .Bool, P + offset_of(dsp.Params, gate_on)},
+	{"gate_voice",      .Bool, P + offset_of(dsp.Params, gate_voice)},
+	{"gate_voice_thresh", .F32, P + offset_of(dsp.Params, gate_voice_thresh)},
 	{"gate_thresh_db",  .F32,  P + offset_of(dsp.Params, gate_thresh_db)},
 	{"gate_floor_db",   .F32,  P + offset_of(dsp.Params, gate_floor_db)},
 	{"gate_attack_ms",  .F32,  P + offset_of(dsp.Params, gate_attack_ms)},
@@ -203,6 +207,8 @@ config_sanitize :: proc "contextless" (c: ^Config) {
 	}
 	nyq := f32(dsp.SAMPLE_RATE) * 0.45
 	fix(&p.input_gain_db,   -24, 24, 0)
+	fix(&p.ns_strength,       0, 1, 1)
+	fix(&p.gate_voice_thresh, 0.05, 0.95, 0.5)
 	fix(&p.highpass_hz,      20, 400, 80)
 	fix(&p.gate_thresh_db,  -90, 0, -45)
 	fix(&p.gate_floor_db,   -90, 0, -60)

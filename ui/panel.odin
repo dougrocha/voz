@@ -9,7 +9,7 @@ import "../dsp"
 // the canvas. Main page = meter + essentials; Advanced page replaces the right column.
 
 PANEL_W :: 640
-PANEL_H :: 450
+PANEL_H :: 490
 
 METER_DB_MIN :: f32(-60)
 
@@ -21,12 +21,14 @@ Ctl :: enum u32 {
 	None,
 	Comp_Line, Gate_Line,
 	Capture, Playback,
+	NS_On, NS_Strength,
 	Gate_On, Comp_On, Bypass,
 	Input_Gain, Ratio, Makeup, Output_Gain,
 	Advanced, Back,
 	Highpass_On, Highpass_Hz,
 	EQ0, EQ1, EQ2, EQ3,
 	Gate_Release, Comp_Attack, Comp_Release,
+	Gate_Voice, Voice_Thresh,
 	Popup_Items = 1000, // + item index
 }
 
@@ -37,6 +39,8 @@ Panel :: struct {
 	// Meter display state (dB), smoothed in the UI so the audio side stays dumb.
 	in_db, out_db, gr_db: f32,
 	peak_db, peak_hold:   f32,
+	vad:          f32,  // < 0: RNNoise not running
+	ns_suspended: bool, // overload guard tripped (shown until the user re-enables)
 }
 
 Panel_Model :: struct {
@@ -60,6 +64,7 @@ Panel_Result :: struct {
 
 panel_init :: proc "contextless" (p: ^Panel) {
 	p.in_db, p.out_db, p.peak_db = METER_DB_MIN, METER_DB_MIN, METER_DB_MIN
+	p.vad = -1
 }
 
 // Physical rect of the meter: the only region redrawn on meter ticks.
@@ -91,11 +96,15 @@ panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) 
 		res.params |= page_advanced(ui, p, m, RX, RW)
 	}
 
-	// Status line.
+	// Status line. An overload suspension outranks "Running".
 	sy: f32 = PANEL_H - 22
-	dot := m.status_kind == .Ok ? th.green : (m.status_kind == .Warn ? th.amber : th.red)
+	status, kind := m.status, m.status_kind
+	if p.ns_suspended && kind == .Ok {
+		status, kind = "Noise suppression paused: CPU overloaded. Toggle it to retry.", .Warn
+	}
+	dot := kind == .Ok ? th.green : (kind == .Warn ? th.amber : th.red)
 	fill_circle(ui.c, (RX + 20) * ui.s, sy * ui.s, 4 * ui.s, dot)
-	label(ui, &ui.f.caption, RX + 32, sy, m.status, th.sub, .Left, RW - 40)
+	label(ui, &ui.f.caption, RX + 32, sy, status, th.sub, .Left, RW - 40)
 
 	// Popup last: drawn on top, owns input while open.
 	if p.popup != .None {
@@ -137,6 +146,21 @@ page_main :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, cap_anchor, 
 	if dropdown(ui, u32(Ctl.Playback), play_anchor, m.playback[m.playback_sel]) { p.popup = .Playback; p.scroll = max(m.playback_sel - 3, 0) }
 	y += 92 + 8
 
+	// Noise suppression: toggle + strength on one row.
+	card(ui, {RX, y, RW, 48})
+	if toggle(ui, u32(Ctl.NS_On), RX + 16, y + 24, "Noise suppression", &pr.ns_on) {
+		changed = true
+		if pr.ns_on do p.ns_suspended = false // re-enabling clears the overload notice
+	}
+	ns_cy, ns_x := y + 24, RX + 206
+	changed |= slider(ui, u32(Ctl.NS_Strength), {ns_x, ns_cy - 12, RX + RW - 76 - ns_x, 24}, &pr.ns_strength, 0, 1, 0.05, pr.ns_on)
+	pct_num: [16]u8
+	pct: [20]u8
+	pn := copy(pct[:], num_text(pct_num[:], pr.ns_strength * 100, 0))
+	pn += copy(pct[pn:], "%")
+	label(ui, &ui.f.body, RX + RW - 16, ns_cy, string(pct[:pn]), pr.ns_on ? th.sub : th.disabled, .Right)
+	y += 48 + 8
+
 	card(ui, {RX, y, RW, 48})
 	changed |= toggle(ui, u32(Ctl.Gate_On), RX + 16, y + 24, "Gate", &pr.gate_on)
 	changed |= toggle(ui, u32(Ctl.Comp_On), RX + 128, y + 24, "Compressor", &pr.comp_on)
@@ -162,7 +186,7 @@ page_advanced :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool 
 	changed := false
 	if back_header(ui, u32(Ctl.Back), RX, 32, "Advanced") do p.page = .Main
 
-	ROW :: 34
+	ROW :: 32
 	y: f32 = 56
 	card(ui, {RX, y, RW, 6 * ROW + 12})
 	cy := y + 6 + ROW / 2
@@ -176,8 +200,14 @@ page_advanced :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool 
 	}
 	y += 6 * ROW + 12 + 8
 
-	card(ui, {RX, y, RW, 3 * ROW + 12})
+	card(ui, {RX, y, RW, 5 * ROW + 12})
 	cy = y + 6 + ROW / 2
+	if toggle(ui, u32(Ctl.Gate_Voice), RX + 16, cy, "Voice-activated gate", &pr.gate_voice) {
+		changed = true
+		if pr.gate_voice do p.ns_suspended = false
+	}
+	cy += ROW
+	changed |= slider_row(ui, .Voice_Thresh, RX, RW, cy, "Confidence", &pr.gate_voice_thresh, 0.05, 0.95, 0.05, "%", pr.gate_on && pr.gate_voice, 100); cy += ROW
 	changed |= slider_row(ui, .Gate_Release, RX, RW, cy, "Gate release", &pr.gate_release_ms, 10, 1000, 10, " ms", pr.gate_on); cy += ROW
 	changed |= slider_row(ui, .Comp_Attack, RX, RW, cy, "Comp attack", &pr.comp_attack_ms, 0.5, 100, 0.5, " ms", pr.comp_on); cy += ROW
 	changed |= slider_row(ui, .Comp_Release, RX, RW, cy, "Comp release", &pr.comp_release_ms, 10, 1000, 10, " ms", pr.comp_on)
@@ -186,13 +216,13 @@ page_advanced :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool 
 
 // Label | slider | value, one row centered on cy.
 @(private)
-slider_row :: proc(ui: ^Ui, id: Ctl, RX, RW, cy: f32, name: string, v: ^f32, lo, hi, step: f32, unit: string, enabled := true) -> bool {
+slider_row :: proc(ui: ^Ui, id: Ctl, RX, RW, cy: f32, name: string, v: ^f32, lo, hi, step: f32, unit: string, enabled := true, display_mul: f32 = 1) -> bool {
 	th := &ui.th
 	label(ui, &ui.f.body, RX + 16, cy, name, enabled ? th.text : th.disabled, .Left, 92)
 	changed := slider(ui, u32(id), {RX + 112, cy - 12, RW - 112 - 76, 24}, v, lo, hi, step, enabled)
 	num: [32]u8
 	txt: [40]u8
-	n := copy(txt[:], num_text(num[:], v^, step < 1 ? 1 : 0))
+	n := copy(txt[:], num_text(num[:], v^ * display_mul, step * display_mul < 1 ? 1 : 0))
 	n += copy(txt[n:], unit)
 	label(ui, &ui.f.body, RX + RW - 16, cy, string(txt[:n]), enabled ? th.sub : th.disabled, .Right)
 	return changed
@@ -212,6 +242,18 @@ meter :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (changed: bool) {
 	cr := meter_card()
 	card(ui, cr)
 	label(ui, &ui.f.strong, cr.x + 14, cr.y + 18, "Level", th.text)
+
+	// Voice indicator: RNNoise thinks you're talking. Hidden when RNNoise isn't running.
+	if p.vad >= 0 {
+		vr := Rect{cr.x + cr.w - 58, cr.y + 9, 46, 18}
+		talking := p.vad >= pr.gate_voice_thresh
+		if talking {
+			fill_rrect(ui.c, S(ui, vr), 9 * ui.s, th.green)
+		} else {
+			stroke_rrect(ui.c, S(ui, vr), 9 * ui.s, max(1, ui.s), th.faint)
+		}
+		label(ui, &ui.f.small_strong, vr.x + vr.w / 2, vr.y + vr.h / 2, "Voice", talking ? (th.dark ? rgb(0, 0, 0) : rgb(255, 255, 255)) : th.faint, .Center)
+	}
 
 	top, bot := cr.y + 36, cr.y + cr.h - 30
 	ydb :: proc(top, bot, db: f32) -> f32 { return top + (bot - top) * clamp(db / METER_DB_MIN, 0, 1) }
@@ -313,6 +355,8 @@ meter_advance :: proc(p: ^Panel, s: dsp.Chain_Stats, dt: f32) {
 	p.in_db = max(in_db, p.in_db - fall)
 	p.out_db = max(out_db, p.out_db - fall)
 	p.gr_db = max(s.comp_gr_db, p.gr_db - 2 * fall)
+	p.vad = s.vad
+	if s.ns_suspended do p.ns_suspended = true
 	if in_db >= p.peak_db {
 		p.peak_db, p.peak_hold = in_db, 1
 	} else {

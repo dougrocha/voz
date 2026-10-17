@@ -4,3 +4,6 @@
 *.res
 *.bin
 tests/tests
+vendor/rnnoise/*.lib
+vendor/rnnoise/*.a
+vendor/rnnoise/*.obj

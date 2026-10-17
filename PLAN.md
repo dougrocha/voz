@@ -10,11 +10,11 @@ No implementation here — types, signatures, data flow, and the performance rul
 | Budget | Target | How |
 |---|---|---|
 | Idle CPU (window hidden) | ~0% outside the audio callback | No timers, no polling; UI thread blocks in `GetMessageW` |
-| Audio CPU | < 0.5% of one core @ 48 kHz mono | Block processing, coefficients only on change, no transcendentals per sample |
+| Audio CPU | < 0.5% of one core without noise suppression; ~1% with it (11700K-class) | Block processing, coefficients only on change, no transcendentals per sample. RNNoise is the one heavy stage: ~1.5% of a 2.1 GHz Xeon vCPU (measured). |
 | Heap after init | **0 allocations** | All state in fixed-size globals; `context.allocator` set to a panic allocator after `init` in debug builds |
 | Working set | a few MB (mostly OS + miniaudio) | No GUI framework, no runtime asset loading |
-| Latency | ~10–20 ms round trip | 48 kHz, small fixed period, shared-mode WASAPI |
-| Binary | a few hundred KB | `-o:speed`, no extra libraries |
+| Latency | ~10–20 ms, +20 ms with noise suppression | 48 kHz, small fixed period, shared-mode WASAPI; RNNoise: 10 ms window overlap + 1 frame lookahead |
+| Binary | ~2 MB | `-o:speed`; RNNoise weights are 1.4 MB (int8) of it |
 
 **Hard rules for the audio thread**
 - No allocation, no locks, no syscalls, no logging, no `fmt`.
@@ -323,8 +323,26 @@ odin build . -out:voz.exe -o:speed -subsystem:windows -resource:ui/resources.rc
 
 - **Output:** mono. VB-Cable presents it to apps.
 - **Output route:** VB-Cable, permanently. voz should stay easy to download and share. A driver of our own would need Microsoft attestation signing (an EV certificate plus Partner Center) to load on other people's machines. If one gets written, it's a separate learning project (PortCls/WaveRT from the SysVAD sample, test-signed), not part of voz. `audio/` stays isolated regardless.
-- **RNNoise:** deferred. The chain keeps room for one more stage.
+- **Noise suppression (RNNoise 0.2):** shipped. It's vendored C in `vendor/rnnoise` (BSD-3), built once with `build_rnnoise.bat` for AVX2+FMA. voz checks the CPU at startup and turns the stage off on CPUs without those features instead of crashing.
+- **Voice-activated gate:** the gate opens only when RNNoise's voice probability passes a confidence threshold *and* the level is above the gate line. Hysteresis: it opens at the threshold and closes below half of it.
 - **Hotkeys:** plumbing only in v1 (`Hotkey_Action` enum, `WM_HOTKEY` dispatch, config fields). Nothing is registered by default.
+
+## 12a. Noise suppression design
+
+- **Chain order:** input gain → high-pass → **RNNoise** → gate → EQ → compressor → output gain.
+- **Frames:** RNNoise works on whole 480-sample frames (10 ms). Fixed-size callbacks of 480 make that a direct call with no FIFO; a block of any other length passes through untouched. Input is scaled to the int16 range and back.
+- **Delay and strength:** the output lags by `NS_DELAY` = 960 samples (20 ms; measured, and confirmed in `denoise.c`). The dry path runs through an identical delay line, so the strength control is a phase-aligned dry/wet mix with no comb filtering. A test checks this sample-exactly.
+- **Voice gate without suppression:** RNNoise still runs (mix 0) and the audio is delayed by the same 20 ms, so the VAD lines up with the audio and word onsets aren't clipped.
+- **Turning on:** `rnnoise_init` runs on the audio thread when the stage switches on (a memset plus weight-pointer links, no allocation), so stale audio never leaks out.
+- **Overload guard (like Krisp's):**
+  - The callback times itself with the CPU cycle counter (`rdtsc`: one instruction, no syscall).
+  - If processing exceeds 70% of real time for 8 callbacks in a row, `chain_suspend_ns` turns RNNoise off and the gate falls back to level-only.
+  - The flag reaches the UI through `Meters`, which shows "paused: CPU overloaded".
+  - It resumes only when the user toggles noise suppression (or the voice gate) back on.
+- **UI:**
+  - A noise suppression card on the main page: a toggle plus a strength percentage.
+  - On the Advanced page: the "Voice-activated gate" toggle and its confidence slider.
+  - A green "Voice" pill on the meter whenever RNNoise thinks you're talking.
 
 ## 13. Known caveats
 

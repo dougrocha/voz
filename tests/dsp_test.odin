@@ -181,9 +181,11 @@ meters_peak_hold_and_reset :: proc(t: ^testing.T) {
 // Not a pass/fail budget (CI machines vary); logs cost relative to real time.
 @(test)
 chain_cost :: proc(t: ^testing.T) {
-	p := dsp.params_default()
+	st := dsp.rnnoise_create(nil)
+	defer dsp.rnnoise_destroy(st)
+	p := dsp.params_default() // includes noise suppression
 	ch: dsp.Chain
-	dsp.chain_init(&ch, &p, FS)
+	dsp.chain_init(&ch, &p, FS, st)
 	buf: [480]f32
 	rng := Lcg{3}
 	for &s in buf do s = 0.3 * lcg_next(&rng)
@@ -192,4 +194,105 @@ chain_cost :: proc(t: ^testing.T) {
 	for _ in 0 ..< BLOCKS do dsp.chain_process(&ch, buf[:])
 	elapsed := time.duration_seconds(time.tick_since(start))
 	log.infof("60 s of audio in %.2f ms -> %.4f%% of one core", elapsed * 1000, elapsed / 60 * 100)
+}
+
+// ---------------------------------------------------------------------------
+// Noise suppression (RNNoise)
+// ---------------------------------------------------------------------------
+
+// Only the NS stage: everything else off.
+ns_only :: proc() -> dsp.Params {
+	p := dsp.params_default()
+	p.highpass_on, p.gate_on, p.comp_on = false, false, false
+	for &b in p.eq do b.kind = .Off
+	p.ns_on = true
+	return p
+}
+
+@(test)
+ns_dry_path_is_delay_aligned :: proc(t: ^testing.T) {
+	st := dsp.rnnoise_create(nil)
+	defer dsp.rnnoise_destroy(st)
+	p := ns_only()
+	p.ns_strength = 0 // pure (delayed) dry: must be the input shifted by exactly NS_DELAY
+	ch: dsp.Chain
+	dsp.chain_init(&ch, &p, FS, st)
+
+	N :: dsp.RNNOISE_FRAME * 20
+	input, output: [N]f32
+	rng := Lcg{11}
+	for &s in input do s = 0.5 * lcg_next(&rng)
+	output = input
+	for i := 0; i < N; i += dsp.RNNOISE_FRAME do dsp.chain_process(&ch, output[i:][:dsp.RNNOISE_FRAME])
+	ok := true
+	for i in dsp.NS_DELAY ..< N do if output[i] != input[i - dsp.NS_DELAY] { ok = false; break }
+	testing.expect(t, ok, "dry path must equal input delayed by NS_DELAY")
+}
+
+@(test)
+ns_suppresses_steady_noise :: proc(t: ^testing.T) {
+	st := dsp.rnnoise_create(nil)
+	defer dsp.rnnoise_destroy(st)
+	p := ns_only()
+	ch: dsp.Chain
+	dsp.chain_init(&ch, &p, FS, st)
+	rng := Lcg{5}
+	buf: [dsp.RNNOISE_FRAME]f32
+	e_in, e_out: f64
+	for f in 0 ..< 200 {
+		for &s in buf do s = 0.1 * lcg_next(&rng)
+		if f >= 50 do for s in buf do e_in += f64(s * s)
+		dsp.chain_process(&ch, buf[:])
+		if f >= 50 do for s in buf do e_out += f64(s * s)
+	}
+	db := 10 * math.log10(e_in / max(e_out, 1e-12))
+	testing.expectf(t, db > 20, "only %.1f dB of noise reduction", db)
+	testing.expect(t, ch.vad < 0.2, "noise isn't voice")
+}
+
+@(test)
+voice_gate_rejects_loud_noise :: proc(t: ^testing.T) {
+	st := dsp.rnnoise_create(nil)
+	defer dsp.rnnoise_destroy(st)
+	p := ns_only()
+	p.ns_strength = 0                 // keep the noise in the signal: only the gate decides
+	p.gate_on, p.gate_voice = true, true
+	p.gate_thresh_db = -45            // the noise (~-20 dBFS) is far above the level threshold
+	ch: dsp.Chain
+	dsp.chain_init(&ch, &p, FS, st)
+	rng := Lcg{9}
+	buf: [dsp.RNNOISE_FRAME]f32
+	for _ in 0 ..< 100 {
+		for &s in buf do s = 0.1 * lcg_next(&rng)
+		dsp.chain_process(&ch, buf[:])
+	}
+	testing.expectf(t, ch.gate.gain < 0.01, "voice gate stayed open on noise (gain %v)", ch.gate.gain)
+
+	// Same noise, level-only gate: stays open. That's the difference the voice gate makes.
+	p.gate_voice = false
+	dsp.chain_apply_params(&ch, &p, FS)
+	for _ in 0 ..< 50 {
+		for &s in buf do s = 0.1 * lcg_next(&rng)
+		dsp.chain_process(&ch, buf[:])
+	}
+	testing.expectf(t, ch.gate.gain > 0.99, "level gate should be open (gain %v)", ch.gate.gain)
+}
+
+@(test)
+ns_overload_suspends_until_reenabled :: proc(t: ^testing.T) {
+	st := dsp.rnnoise_create(nil)
+	defer dsp.rnnoise_destroy(st)
+	p := ns_only()
+	ch: dsp.Chain
+	dsp.chain_init(&ch, &p, FS, st)
+	testing.expect(t, ch.ns_run)
+
+	dsp.chain_suspend_ns(&ch)
+	p.input_gain_db = 3 // an unrelated edit must not resume it
+	dsp.chain_apply_params(&ch, &p, FS)
+	testing.expect(t, !ch.ns_run && dsp.chain_stats(&ch).ns_suspended)
+
+	p.ns_on = false; dsp.chain_apply_params(&ch, &p, FS)
+	p.ns_on = true;  dsp.chain_apply_params(&ch, &p, FS)
+	testing.expect(t, ch.ns_run && !ch.ns_suspended, "toggling it back on resumes")
 }

@@ -15,14 +15,18 @@ Settings live in `%APPDATA%\voz\voz.ini`. To start with Windows, put a shortcut 
 
 ## Build
 
-Needs Visual Studio Build Tools ("Desktop development with C++": `link.exe`, `rc.exe`, Windows SDK)
+Needs Visual Studio Build Tools ("Desktop development with C++": `cl.exe`, `link.exe`, `rc.exe`, Windows SDK)
 and [Odin](https://github.com/odin-lang/Odin/releases) on `PATH`. From an x64 Native Tools prompt:
 
 ```
+vendor\rnnoise\build_rnnoise.bat      (once: builds the noise suppression library)
 odin build . -out:voz.exe -o:speed -subsystem:windows -resource:ui/resources.rc
 ```
 
-Offline DSP/config tests (any OS): `odin test tests`
+Noise suppression is [RNNoise](https://gitlab.xiph.org/xiph/rnnoise) 0.2 (BSD-3), built for AVX2 (Haswell / Zen
+and newer). On older CPUs voz runs without it.
+
+Offline DSP/config tests (any OS, after `sh vendor/rnnoise/build_rnnoise.sh`): `odin test tests`
 
 UI preview off Windows (renders the real panel to PNG with stb_truetype; build the stb libs once with
 `$ODIN_ROOT/vendor/stb/src/build_stb.sh`):

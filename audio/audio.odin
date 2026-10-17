@@ -1,6 +1,8 @@
 package audio
 
 import "base:intrinsics"
+import "core:sys/info"
+import "core:time"
 import ma "vendor:miniaudio"
 
 import "../dsp"
@@ -11,6 +13,11 @@ import "../shared"
 
 MAX_DEVICES           :: 32
 DEFAULT_PERIOD_FRAMES :: 480 // 10 ms
+
+// Overload guard (like Krisp's): if a callback uses more than OVERLOAD_FRACTION of its period
+// for OVERLOAD_BLOCKS callbacks in a row, noise suppression suspends itself until re-enabled.
+OVERLOAD_FRACTION :: 0.7
+OVERLOAD_BLOCKS   :: 8
 
 Device_Info :: struct {
 	id:         ma.device_id,
@@ -33,6 +40,10 @@ Engine :: struct {
 	has_ctx:   bool,         // UI thread only
 	has_dev:   bool,         // UI thread only
 	chain:     dsp.Chain,    // audio thread only (UI touches it only while stopped)
+	ns:        ^dsp.Denoise_State, // RNNoise, created once; nil if the CPU lacks AVX2/FMA
+	tsc_hz:    u64,          // cycle counter rate, 0 if unknown (guard disabled)
+	cycle_budget: f64,       // cycles per frame allowed (OVERLOAD_FRACTION of real time)
+	over_count: u32,         // audio thread only
 	exchange:  ^shared.Param_Exchange,
 	meters:    ^shared.Meters,
 	ui_notify: proc "c" (), // posts a message to the UI thread on device loss; must be thread safe
@@ -50,6 +61,9 @@ engine_running :: proc(e: ^Engine) -> bool {
 
 engine_init :: proc(e: ^Engine, x: ^shared.Param_Exchange, m: ^shared.Meters) -> bool {
 	e.exchange, e.meters = x, m
+	// RNNoise is built for AVX2+FMA; without them, noise suppression is unavailable.
+	if f := info.cpu_features(); .avx2 in f && .fma in f do e.ns = dsp.rnnoise_create(nil)
+	if hz, ok := time.tsc_frequency(50 * time.Millisecond); ok do e.tsc_hz = hz
 	backends := [1]ma.backend{.wasapi}
 	if ma.context_init(&backends[0], 1, nil, &e.ctx) != .SUCCESS do return false
 	e.has_ctx = true
@@ -60,6 +74,8 @@ engine_shutdown :: proc(e: ^Engine) {
 	engine_stop(e)
 	if e.has_ctx do ma.context_uninit(&e.ctx)
 	e.has_ctx = false
+	if e.ns != nil do dsp.rnnoise_destroy(e.ns)
+	e.ns = nil
 }
 
 // UI thread, on demand only. Copies names into the fixed list; no heap.
@@ -100,7 +116,9 @@ engine_start :: proc(e: ^Engine, capture, playback: ^ma.device_id, period_frames
 	// Device isn't running yet, so this thread may act as the exchange reader.
 	// device_start publishes these writes to the audio thread.
 	p, _ := shared.exchange_acquire(e.exchange)
-	dsp.chain_init(&e.chain, p, dsp.SAMPLE_RATE)
+	dsp.chain_init(&e.chain, p, dsp.SAMPLE_RATE, e.ns)
+	e.cycle_budget = f64(e.tsc_hz) / dsp.SAMPLE_RATE * OVERLOAD_FRACTION
+	e.over_count = 0
 
 	intrinsics.atomic_store_explicit(&e.state, Engine_State.Running, .Release)
 	if ma.device_start(&e.device) != .SUCCESS {
@@ -124,6 +142,7 @@ engine_stop :: proc(e: ^Engine) {
 @(private)
 data_callback :: proc "c" (dev: ^ma.device, output, input: rawptr, frames: u32) {
 	e := (^Engine)(dev.pUserData)
+	t0 := intrinsics.read_cycle_counter()
 
 	p, changed := shared.exchange_acquire(e.exchange)
 	if changed do dsp.chain_apply_params(&e.chain, p, dsp.SAMPLE_RATE)
@@ -138,8 +157,18 @@ data_callback :: proc "c" (dev: ^ma.device, output, input: rawptr, frames: u32) 
 	// Fixed-size callbacks are on, so this is one iteration in practice.
 	for start := 0; start < len(out); start += dsp.MAX_BLOCK {
 		dsp.chain_process(&e.chain, out[start:min(start + dsp.MAX_BLOCK, len(out))])
-		shared.meters_store(e.meters, dsp.chain_stats(&e.chain))
 	}
+
+	// Overload guard: only RNNoise is heavy enough to matter, so only it gets switched off.
+	if e.chain.ns_run && e.cycle_budget != 0 {
+		if f64(intrinsics.read_cycle_counter() - t0) > e.cycle_budget * f64(frames) {
+			e.over_count += 1
+			if e.over_count >= OVERLOAD_BLOCKS do dsp.chain_suspend_ns(&e.chain)
+		} else {
+			e.over_count = 0
+		}
+	}
+	shared.meters_store(e.meters, dsp.chain_stats(&e.chain))
 }
 
 // Runs on a miniaudio thread. miniaudio has no "lost" notification: an unrequested

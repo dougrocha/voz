@@ -109,17 +109,21 @@ biquad_block :: proc "contextless" (f: ^Biquad, block: []f32) {
 // ---------------------------------------------------------------------------
 
 Gate :: struct {
-	threshold: f32, // linear
-	floor:     f32, // linear gain when closed
-	att, rel:  f32, // smoothing coefs
-	hold:      i32, // samples
-	hold_left: i32,
-	gain:      f32,
+	threshold:  f32, // linear
+	floor:      f32, // linear gain when closed
+	att, rel:   f32, // smoothing coefs
+	hold:       i32, // samples
+	hold_left:  i32,
+	gain:       f32,
+	voice_mode: bool, // also require speech (RNNoise VAD), not just level
+	voice_open: bool, // VAD verdict for the current frame (hysteresis applied)
 }
 
 gate_block :: proc "contextless" (g: ^Gate, block: []f32) {
 	thr, floor, att, rel, hold := g.threshold, g.floor, g.att, g.rel, g.hold
 	gain, hold_left := g.gain, g.hold_left
+	// Voice mode with no speech: nothing can open the gate this block (raise thr past any sample).
+	if g.voice_mode && !g.voice_open do thr = max(f32)
 	for &s in block {
 		target := floor
 		if abs(s) > thr {
@@ -185,6 +189,46 @@ compressor_block :: proc "contextless" (c: ^Compressor, block: []f32) {
 }
 
 // ---------------------------------------------------------------------------
+// Noise suppression: RNNoise on whole 480-sample frames. Output lags input by NS_DELAY,
+// so the dry path runs through the same delay and strength is a phase-aligned dry/wet mix.
+// ---------------------------------------------------------------------------
+
+NS_DELAY :: 2 * RNNOISE_FRAME // 20 ms: window overlap + one frame of lookahead (measured)
+
+@(private)
+ns_block :: proc "contextless" (ch: ^Chain, block: []f32) {
+	// Fixed-size device callbacks deliver whole frames; anything else passes through.
+	if len(block) % RNNOISE_FRAME != 0 do return
+	mix := ch.ns_mix
+	pos := ch.ns_pos
+	for start := 0; start < len(block); start += RNNOISE_FRAME {
+		frame := block[start:][:RNNOISE_FRAME]
+		x, wet: [RNNOISE_FRAME]f32
+		for v, i in frame do x[i] = v * 32768 // RNNoise works on int16-scaled floats
+		vad := rnnoise_process_frame(ch.ns, &wet[0], &x[0])
+		for &v, i in frame {
+			dry := ch.ns_dry[pos]
+			ch.ns_dry[pos] = v
+			pos += 1
+			if pos == NS_DELAY do pos = 0
+			v = dry + (wet[i] * (1.0 / 32768) - dry) * mix
+		}
+		ch.vad = vad
+		// Hysteresis so a word doesn't flutter the gate: open at thr, close below half of it.
+		g := &ch.gate
+		g.voice_open = vad >= ch.voice_thresh || (g.voice_open && vad >= ch.voice_thresh * 0.5)
+	}
+	ch.ns_pos = pos
+}
+
+// Audio thread: the overload guard tripped. Stays off until the user re-enables it.
+chain_suspend_ns :: proc "contextless" (ch: ^Chain) {
+	ch.ns_suspended = true
+	ch.ns_run = false
+	ch.gate.voice_mode = false // no VAD: fall back to the level gate
+}
+
+// ---------------------------------------------------------------------------
 // Chain
 // ---------------------------------------------------------------------------
 
@@ -204,6 +248,17 @@ Chain :: struct {
 	eq_count:    int,
 	comp:        Compressor,
 
+	// Noise suppression. ns is owned by the engine (created once); nil = unavailable.
+	ns:           ^Denoise_State,
+	ns_on:        bool, // suppression wanted (Params)
+	ns_run:       bool, // RNNoise runs: suppression or voice gate, and not suspended
+	ns_suspended: bool, // overload guard tripped
+	ns_mix:       f32,  // 0 = delayed dry only (VAD for the voice gate), 1 = fully suppressed
+	ns_dry:       [NS_DELAY]f32,
+	ns_pos:       int,
+	vad:          f32,  // last frame's voice probability
+	voice_thresh: f32,
+
 	// Per-block detector values for meters.
 	in_peak:     f32,
 	out_peak:    f32,
@@ -211,6 +266,8 @@ Chain :: struct {
 
 Chain_Stats :: struct {
 	in_peak, out_peak, gate_gain, comp_gr_db: f32,
+	vad:          f32,  // < 0 when RNNoise isn't running
+	ns_suspended: bool,
 }
 
 chain_reset_state :: proc "contextless" (ch: ^Chain) {
@@ -247,6 +304,7 @@ chain_process :: proc "contextless" (ch: ^Chain, block: []f32) {
 	ch.in_peak = p
 
 	if ch.highpass_on do biquad_block(&ch.highpass, block)
+	if ch.ns_run      do ns_block(ch, block)
 	if ch.gate_on     do gate_block(&ch.gate, block)
 	for i in 0 ..< ch.eq_count do biquad_block(&ch.eq[ch.eq_active[i]], block)
 	if ch.comp_on     do compressor_block(&ch.comp, block)
@@ -264,7 +322,9 @@ chain_stats :: proc "contextless" (ch: ^Chain) -> Chain_Stats {
 	return {
 		in_peak    = ch.in_peak,
 		out_peak   = ch.out_peak,
-		gate_gain  = ch.gate_on ? ch.gate.gain : 1,
-		comp_gr_db = ch.comp_on ? ch.comp.gr_db : 0,
+		gate_gain    = ch.gate_on ? ch.gate.gain : 1,
+		comp_gr_db   = ch.comp_on ? ch.comp.gr_db : 0,
+		vad          = ch.ns_run ? ch.vad : -1,
+		ns_suspended = ch.ns_suspended,
 	}
 }
