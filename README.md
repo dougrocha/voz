@@ -7,7 +7,7 @@ runtime and no installer. It lives in the tray.
 ## Use
 
 1. Install [VB-Cable](https://vb-audio.com/Cable/) (run the x64 setup as admin, reboot).
-2. Run `voz.exe`. The first launch opens the settings window; output auto-selects "CABLE Input".
+2. Run `voz.exe` (from PowerShell: `.\voz.exe`). The first launch opens the settings window; output auto-selects "CABLE Input".
 3. In your apps, set the input device to **CABLE Output (VB-Audio Virtual Cable)**.
 
 Settings live in `%APPDATA%\voz\voz.ini`. To start with Windows, put a shortcut to `voz.exe` in
