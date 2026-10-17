@@ -179,7 +179,7 @@ Device_List :: struct {
 Engine_State :: enum u8 { Stopped, Running, Device_Lost }
 
 Engine :: struct {
-	ctx:       ma.context_,
+	ctx:       ma.context_type,
 	device:    ma.device,
 	state:     Engine_State,       // atomic, read by UI
 	chain:     dsp.Chain,          // owned by audio thread
@@ -336,8 +336,16 @@ Rough cost after the pass: about 30 multiply-adds per sample × 48k ≈ 1.5 M fl
 odin build . -out:voz.exe -o:speed -subsystem:windows -resource:ui/resources.rc
 ```
 
-## 12. Open decisions
+## 12. Decisions
 
-- Mono vs stereo out (mono is cheaper; VB-Cable presents it fine).
-- Noise suppression (RNNoise) as an optional stage. It's the only heavy DSP, about 1–2% CPU, so keep it toggleable.
-- Global hotkey for bypass/mute (`RegisterHotKey`, zero idle cost).
+- **Output:** mono. VB-Cable presents it to apps.
+- **Output route:** VB-Cable for v1. Keep `audio/` isolated so a later backend can replace it. Long term: our own virtual cable driver (PortCls/WaveRT from the SysVAD sample, C/WDK, test-signed for personal use). That removes the third-party dependency, the cable's extra buffer, and the second clock.
+- **RNNoise:** deferred. The chain keeps room for one more stage.
+- **Hotkeys:** plumbing only in v1 (`Hotkey_Action` enum, `WM_HOTKEY` dispatch, config fields). Nothing is registered by default.
+
+## 13. Known caveats
+
+- **Clock drift:** the mic and VB-Cable run on separate clocks. miniaudio's WASAPI duplex bridges them with a ring buffer and doesn't compensate, so expect an occasional glitch over long sessions. Count it in `Meters.xruns`. If it matters, add drift compensation, or switch to our own driver.
+- **Sample rate:** "no conversion" holds only if Windows has both endpoints at 48 kHz. Otherwise miniaudio resamples in the callback (cheap linear SRC).
+- **Device loss:** miniaudio has no "lost" notification. A `stopped` notification we didn't request is treated as lost.
+- **Allocation:** miniaudio mallocs inside `device_init`, so a device restart allocates. That's outside our code and happens only on device change, never in the callback.

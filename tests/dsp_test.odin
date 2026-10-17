@@ -1,0 +1,195 @@
+package tests
+
+// Offline tests: `odin test tests`. Platform independent (dsp + shared only).
+
+import "core:log"
+import "core:math"
+import "core:testing"
+import "core:time"
+
+import "../dsp"
+import "../shared"
+
+FS :: f32(dsp.SAMPLE_RATE)
+
+// Deterministic white noise in [-1, 1].
+Lcg :: struct { s: u32 }
+lcg_next :: proc(r: ^Lcg) -> f32 {
+	r.s = r.s * 1664525 + 1013904223
+	return f32(r.s >> 8) / f32(1 << 23) - 1
+}
+
+Signal :: enum { Sine, Noise, Silence }
+
+// Runs `seconds` of signal through the chain in blocks whose sizes cycle through `sizes`.
+// Returns false (and reports) on the first NaN/Inf or out-of-range sample.
+run :: proc(t: ^testing.T, ch: ^dsp.Chain, sig: Signal, amp: f32, seconds: f32, sizes: []int) -> bool {
+	buf: [dsp.MAX_BLOCK]f32
+	rng := Lcg{1}
+	phase: f32
+	inc := 2 * math.PI * 1000 / FS
+	total := int(seconds * FS)
+	done, si := 0, 0
+	for done < total {
+		n := min(sizes[si % len(sizes)], total - done)
+		si += 1
+		block := buf[:n]
+		for &s in block {
+			switch sig {
+			case .Sine:    s = amp * math.sin(phase); phase += inc; if phase > 2 * math.PI do phase -= 2 * math.PI
+			case .Noise:   s = amp * lcg_next(&rng)
+			case .Silence: s = 0
+			}
+		}
+		dsp.chain_process(ch, block)
+		for s, i in block {
+			if math.is_nan(s) || math.is_inf(s) || abs(s) > 1 {
+				testing.expectf(t, false, "bad sample %v at %d (+%d)", s, done, i)
+				return false
+			}
+		}
+		done += n
+	}
+	return true
+}
+
+SIZES := []int{1, 31, 32, 33, 480, dsp.MAX_BLOCK, 7, 256}
+
+@(test)
+chain_sine_and_noise_in_range :: proc(t: ^testing.T) {
+	p := dsp.params_default()
+	ch: dsp.Chain
+	dsp.chain_init(&ch, &p, FS)
+	testing.expect(t, run(t, &ch, .Sine, 0.5, 2, SIZES))
+	testing.expect(t, run(t, &ch, .Noise, 1, 2, SIZES))
+
+	// Hot input: +24 dB into the chain must still clamp cleanly.
+	p.input_gain_db = 24
+	p.output_gain_db = 12
+	dsp.chain_apply_params(&ch, &p, FS)
+	testing.expect(t, run(t, &ch, .Noise, 1, 1, SIZES))
+}
+
+@(test)
+chain_every_eq_kind_and_extremes :: proc(t: ^testing.T) {
+	p := dsp.params_default()
+	p.eq = {
+		{.Peaking,    100,   0.3,  12},
+		{.Low_Shelf,  200,   1.0, -12},
+		{.High_Shelf, 10000, 0.5,  12},
+		{.Peaking,    20000, 8.0, -12},
+	}
+	p.highpass_hz = 20
+	p.comp_ratio = 1 // no-op compressor path
+	p.gate_attack_ms, p.gate_release_ms, p.gate_hold_ms = 0, 0, 0
+	p.comp_attack_ms, p.comp_release_ms = 0, 0
+	ch: dsp.Chain
+	dsp.chain_init(&ch, &p, FS)
+	testing.expect(t, run(t, &ch, .Noise, 1, 1, SIZES))
+	testing.expect(t, ch.eq_count == 4)
+}
+
+@(test)
+chain_silence_flushes_state :: proc(t: ^testing.T) {
+	p := dsp.params_default()
+	ch: dsp.Chain
+	dsp.chain_init(&ch, &p, FS)
+	run(t, &ch, .Noise, 1, 0.5, SIZES)
+	run(t, &ch, .Silence, 0, 5, SIZES)
+
+	tiny :: proc(x: f32) -> bool { return x == 0 || abs(x) >= 1.17549435e-38 } // zero or normal
+	testing.expect(t, tiny(ch.highpass.z1) && tiny(ch.highpass.z2), "highpass state denormal")
+	for b in ch.eq do testing.expect(t, tiny(b.z1) && tiny(b.z2), "eq state denormal")
+	testing.expect(t, tiny(ch.comp.env), "comp env denormal")
+	testing.expect(t, ch.out_peak == 0, "silence in, silence out")
+}
+
+@(test)
+chain_bypass_is_identity :: proc(t: ^testing.T) {
+	p := dsp.params_default()
+	p.bypass = true
+	ch: dsp.Chain
+	dsp.chain_init(&ch, &p, FS)
+	buf, ref: [480]f32
+	rng := Lcg{7}
+	for i in 0 ..< len(buf) { buf[i] = lcg_next(&rng); ref[i] = buf[i] }
+	dsp.chain_process(&ch, buf[:])
+	testing.expect(t, buf == ref)
+}
+
+@(test)
+chain_gate_closes_on_quiet_input :: proc(t: ^testing.T) {
+	p := dsp.params_default()
+	p.highpass_on, p.comp_on = false, false
+	for &b in p.eq do b.kind = .Off
+	ch: dsp.Chain
+	dsp.chain_init(&ch, &p, FS)
+	run(t, &ch, .Noise, 0.001, 1, SIZES) // -60 dBFS, below the -45 dB threshold
+	testing.expectf(t, ch.gate.gain < 0.01, "gate gain %v", ch.gate.gain)
+	run(t, &ch, .Sine, 0.5, 0.2, SIZES)
+	testing.expectf(t, ch.gate.gain > 0.99, "gate gain %v", ch.gate.gain)
+}
+
+@(test)
+chain_compressor_reduces_gain :: proc(t: ^testing.T) {
+	p := dsp.params_default()
+	p.highpass_on, p.gate_on = false, false
+	for &b in p.eq do b.kind = .Off
+	p.comp_thresh_db, p.comp_ratio, p.comp_makeup_db = -20, 4, 0
+	ch: dsp.Chain
+	dsp.chain_init(&ch, &p, FS)
+	run(t, &ch, .Sine, 1, 0.5, SIZES) // 0 dBFS peak: 20 dB over, expect ~15 dB GR
+	testing.expectf(t, abs(ch.comp.gr_db - 15) < 1, "gr %v dB", ch.comp.gr_db)
+}
+
+@(test)
+exchange_latest_wins :: proc(t: ^testing.T) {
+	x: shared.Param_Exchange
+	p := dsp.params_default()
+	shared.exchange_init(&x, p)
+
+	_, changed := shared.exchange_acquire(&x)
+	testing.expect(t, !changed)
+
+	p.input_gain_db = 1; shared.exchange_publish(&x, p)
+	p.input_gain_db = 2; shared.exchange_publish(&x, p)
+	got, c2 := shared.exchange_acquire(&x)
+	testing.expect(t, c2 && got.input_gain_db == 2)
+	_, c3 := shared.exchange_acquire(&x)
+	testing.expect(t, !c3)
+
+	// Interleave many times: indices must stay a permutation of {0,1,2}.
+	for i in 0 ..< 100 {
+		p.input_gain_db = f32(i); shared.exchange_publish(&x, p)
+		g, c := shared.exchange_acquire(&x)
+		testing.expect(t, c && g.input_gain_db == f32(i))
+	}
+}
+
+@(test)
+meters_peak_hold_and_reset :: proc(t: ^testing.T) {
+	m: shared.Meters
+	shared.meters_store(&m, {in_peak = 0.5, out_peak = 0.25, gate_gain = 1, comp_gr_db = 3})
+	shared.meters_store(&m, {in_peak = 0.1, out_peak = 0.75, gate_gain = 0.5, comp_gr_db = 1})
+	s := shared.meters_load(&m)
+	testing.expect(t, s.in_peak == 0.5 && s.out_peak == 0.75)
+	testing.expect(t, s.gate_gain == 0.5 && s.comp_gr_db == 1)
+	s = shared.meters_load(&m)
+	testing.expect(t, s.in_peak == 0 && s.out_peak == 0)
+}
+
+// Not a pass/fail budget (CI machines vary); logs cost relative to real time.
+@(test)
+chain_cost :: proc(t: ^testing.T) {
+	p := dsp.params_default()
+	ch: dsp.Chain
+	dsp.chain_init(&ch, &p, FS)
+	buf: [480]f32
+	rng := Lcg{3}
+	for &s in buf do s = 0.3 * lcg_next(&rng)
+	BLOCKS :: 100 * 60 // 60 s of audio
+	start := time.tick_now()
+	for _ in 0 ..< BLOCKS do dsp.chain_process(&ch, buf[:])
+	elapsed := time.duration_seconds(time.tick_since(start))
+	log.infof("60 s of audio in %.2f ms -> %.4f%% of one core", elapsed * 1000, elapsed / 60 * 100)
+}
