@@ -1,0 +1,27 @@
+# voz
+
+Tiny Windows mic processor: mic → high-pass → noise gate → EQ → compressor → VB-Cable.
+Apps (Discord, OBS, …) pick **CABLE Output** as their microphone. A single `voz.exe` with no
+runtime and no installer. It lives in the tray.
+
+## Use
+
+1. Install [VB-Cable](https://vb-audio.com/Cable/) (run the x64 setup as admin, reboot).
+2. Run `voz.exe`. The first launch opens the settings window; output auto-selects "CABLE Input".
+3. In your apps, set the input device to **CABLE Output (VB-Audio Virtual Cable)**.
+
+Settings live in `%APPDATA%\voz\voz.ini`. To start with Windows, put a shortcut to `voz.exe` in
+`shell:startup`. Closing the window hides it to the tray; quit from the tray menu.
+
+## Build
+
+Needs Visual Studio Build Tools ("Desktop development with C++": `link.exe`, `rc.exe`, Windows SDK)
+and [Odin](https://github.com/odin-lang/Odin/releases) on `PATH`. From an x64 Native Tools prompt:
+
+```
+odin build . -out:voz.exe -o:speed -subsystem:windows -resource:ui/resources.rc
+```
+
+Offline DSP/config tests (any OS): `odin test tests`
+
+Design and budgets: [PLAN.md](PLAN.md).

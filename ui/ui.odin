@@ -11,21 +11,24 @@ import "../config"
 import "../dsp"
 import "../shared"
 
-// Native Win32, tray first. The UI thread blocks in GetMessageW; the only timers are the
-// meter timer (while visible), the one-shot save debounce, and a device retry (while lost).
+// Native Win32, tray first. The UI thread blocks in GetMessageW. Timers: the meter timer
+// (only while visible), the one-shot save debounce, a one-shot device-change debounce, and a
+// bounded retry while a device is missing. Idle in the tray with working devices: no wakeups.
 
 WM_APP_TRAY        :: win.WM_APP + 1
 WM_APP_DEVICE_LOST :: win.WM_APP + 2
 WM_APP_SHOW        :: win.WM_APP + 3 // a second instance asks us to show the window
 
-@(private) TIMER_METER :: 1
-@(private) TIMER_SAVE  :: 2
-@(private) TIMER_RETRY :: 3
+@(private) TIMER_METER     :: 1
+@(private) TIMER_SAVE      :: 2
+@(private) TIMER_RETRY     :: 3
+@(private) TIMER_DEVCHANGE :: 4
 
-@(private) METER_MS :: 33   // ~30 Hz, only while visible
-@(private) SAVE_MS  :: 1000 // debounce after the last edit
-@(private) RETRY_MS :: 2000 // device lost: try to reopen
-@(private) RETRY_MAX :: 30   // then wait for a device change or the window opening
+@(private) METER_MS     :: 33   // ~30 Hz, only while visible
+@(private) SAVE_MS      :: 1000 // debounce after the last edit
+@(private) DEVCHANGE_MS :: 500  // WM_DEVICECHANGE arrives in bursts
+@(private) RETRY_MS     :: 2000 // device missing: try to reopen
+@(private) RETRY_MAX    :: 30   // then wait for a device change or the window opening
 
 @(private) CTRL_ID_BASE :: 100
 @(private) TRAY_ID      :: 1
@@ -52,7 +55,7 @@ foreign user32 {
 	IsDialogMessageW           :: proc(hDlg: win.HWND, lpMsg: ^win.MSG) -> win.BOOL ---
 }
 
-// Display order: layout walks this enum top to bottom.
+// Display order: layout walks this enum top to bottom (see Spec.column / Spec.below).
 Control_ID :: enum u16 {
 	Capture_Device, Playback_Device,
 	Bypass, Input_Gain,
@@ -76,6 +79,8 @@ Control_ID :: enum u16 {
 	step:   f32,
 	unit:   string,
 	gap:    bool, // extra space above (section start)
+	column: bool, // starts the right-hand column
+	below:  bool, // starts the full-width area under both columns
 }
 
 @(private) EQ_GAIN :: offset_of(dsp.Params, eq) + offset_of(dsp.EQ_Band, gain_db)
@@ -92,7 +97,7 @@ SPECS := [Control_ID]Spec{
 	.Gate_On         = {kind = .Check,  label = "Noise gate",   offset = offset_of(dsp.Params, gate_on), gap = true},
 	.Gate_Thresh     = {kind = .Slider, label = "Threshold",    offset = offset_of(dsp.Params, gate_thresh_db),  lo = -80, hi = 0,   step = 1,   unit = " dB"},
 	.Gate_Release    = {kind = .Slider, label = "Release",      offset = offset_of(dsp.Params, gate_release_ms), lo = 10,  hi = 1000, step = 10, unit = " ms"},
-	.EQ_Band0_Gain   = {kind = .Slider, label = "EQ band 1",    offset = EQ_GAIN + 0 * EQS, lo = -12, hi = 12, step = 0.5, unit = " dB", gap = true},
+	.EQ_Band0_Gain   = {kind = .Slider, label = "EQ band 1",    offset = EQ_GAIN + 0 * EQS, lo = -12, hi = 12, step = 0.5, unit = " dB", column = true},
 	.EQ_Band1_Gain   = {kind = .Slider, label = "EQ band 2",    offset = EQ_GAIN + 1 * EQS, lo = -12, hi = 12, step = 0.5, unit = " dB"},
 	.EQ_Band2_Gain   = {kind = .Slider, label = "EQ band 3",    offset = EQ_GAIN + 2 * EQS, lo = -12, hi = 12, step = 0.5, unit = " dB"},
 	.EQ_Band3_Gain   = {kind = .Slider, label = "EQ band 4",    offset = EQ_GAIN + 3 * EQS, lo = -12, hi = 12, step = 0.5, unit = " dB"},
@@ -101,7 +106,7 @@ SPECS := [Control_ID]Spec{
 	.Comp_Ratio      = {kind = .Slider, label = "Ratio",        offset = offset_of(dsp.Params, comp_ratio),      lo = 1,   hi = 10, step = 0.1, unit = ":1"},
 	.Comp_Makeup     = {kind = .Slider, label = "Makeup",       offset = offset_of(dsp.Params, comp_makeup_db),  lo = 0,   hi = 24, step = 0.5, unit = " dB"},
 	.Output_Gain     = {kind = .Slider, label = "Output gain",  offset = offset_of(dsp.Params, output_gain_db),  lo = -24, hi = 24, step = 0.5, unit = " dB", gap = true},
-	.Meter_In        = {kind = .Meter,  label = "In",  gap = true},
+	.Meter_In        = {kind = .Meter,  label = "In", gap = true, below = true},
 	.Meter_Out       = {kind = .Meter,  label = "Out"},
 	.Meter_GR        = {kind = .Meter,  label = "Reduction"},
 	.Status          = {kind = .Status},
@@ -122,8 +127,11 @@ App :: struct {
 	taskbar_created: u32,               // re-add the tray icon when Explorer restarts
 
 	cfg:       config.Config,           // UI-owned copy of params
-	cfg_path:  config.Path,
+	cfg_path:  config.Path,             // empty if %APPDATA% couldn't be resolved: never saves
 	devices:   audio.Device_List,
+	devices_hash: u64,                  // refill combos only when the device list changed
+	open_capture:  config.Name,         // what the engine has open right now
+	open_playback: config.Name,
 	engine:    ^audio.Engine,
 	exchange:  ^shared.Param_Exchange,
 	meters:    ^shared.Meters,
@@ -143,15 +151,13 @@ ui_init :: proc(app: ^App, show: bool) -> bool {
 	icc := win.INITCOMMONCONTROLSEX{size_of(win.INITCOMMONCONTROLSEX), win.ICC_BAR_CLASSES | win.ICC_PROGRESS_CLASS | win.ICC_STANDARD_CLASSES}
 	win.InitCommonControlsEx(&icc)
 
-	icon := win.HICON(win.LoadImageW(app.hinst, cast(win.wstring)win.MAKEINTRESOURCEW(ICON_ID), win.IMAGE_ICON, 0, 0, win.LR_DEFAULTSIZE))
-	if icon == nil do icon = win.LoadIconW(nil, cast(win.wstring)win.MAKEINTRESOURCEW(IDI_APPLICATION))
-
 	class_name: win.wstring = "voz"
 	wc := win.WNDCLASSEXW{
 		cbSize        = size_of(win.WNDCLASSEXW),
 		lpfnWndProc   = wnd_proc,
 		hInstance     = app.hinst,
-		hIcon         = icon,
+		hIcon         = load_icon(app, win.SM_CXICON),
+		hIconSm       = load_icon(app, win.SM_CXSMICON),
 		hCursor       = win.LoadCursorW(nil, cast(win.wstring)win.MAKEINTRESOURCEW(IDC_ARROW)),
 		hbrBackground = win.HBRUSH(uintptr(win.COLOR_BTNFACE + 1)),
 		lpszClassName = class_name,
@@ -159,7 +165,7 @@ ui_init :: proc(app: ^App, show: bool) -> bool {
 	if win.RegisterClassExW(&wc) == 0 do return false
 
 	app.hwnd = win.CreateWindowExW(win.WS_EX_CONTROLPARENT, class_name, "voz", STYLE,
-		win.CW_USEDEFAULT, win.CW_USEDEFAULT, 400, 600, nil, nil, app.hinst, nil)
+		win.CW_USEDEFAULT, win.CW_USEDEFAULT, 640, 400, nil, nil, app.hinst, nil)
 	if app.hwnd == nil do return false
 	app.dpi = win.GetDpiForWindow(app.hwnd)
 
@@ -168,11 +174,10 @@ ui_init :: proc(app: ^App, show: bool) -> bool {
 	controls_from_params(app)
 
 	app.taskbar_created = win.RegisterWindowMessageW("TaskbarCreated")
-	tray_add(app, icon)
+	tray_add(app, wc.hIconSm)
 	hotkeys_register(app)
 
-	devices_refresh(app)
-	if !start_engine(app) do retry_arm(app)
+	if !reconcile(app) do retry_arm(app)
 
 	if show do show_window(app, true)
 	return true
@@ -194,8 +199,7 @@ ui_run :: proc(app: ^App) -> int {
 // Stops audio and flushes a pending save. The tray icon goes in WM_DESTROY.
 ui_shutdown :: proc(app: ^App) {
 	audio.engine_stop(app.engine)
-	if app.save_pending do config.config_save(&app.cfg_path, &app.cfg)
-	app.save_pending = false
+	save_now(app)
 	if app.font != nil do win.DeleteObject(win.HGDIOBJ(app.font))
 }
 
@@ -225,45 +229,51 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 		if id < 0 || id >= len(Control_ID) do return 0
 		cid := Control_ID(id)
 		switch SPECS[cid].kind {
-		case .Check:  if code == win.BN_CLICKED do params_from_control(app, cid)
-		case .Combo:  if code == win.CBN_SELCHANGE do device_from_combo(app, cid)
+		case .Check: if code == win.BN_CLICKED do params_from_control(app, cid)
+		case .Combo: if code == win.CBN_SELENDOK do device_from_combo(app, cid) // not SELCHANGE: arrow keys would restart audio per step
 		case .Slider, .Meter, .Status:
 		}
 		return 0
 
 	case win.WM_TIMER:
 		switch wp {
-		case TIMER_METER: meters_update(app)
+		case TIMER_METER:
+			meters_update(app)
+			// An unplugged explicit device can stop without any notification. We already pay
+			// for this timer while visible, so check here instead of polling in the tray.
+			if audio.engine_state(app.engine) == .Running && !audio.engine_running(app.engine) {
+				if !reconcile(app) do retry_arm(app)
+			}
 		case TIMER_SAVE:
 			win.KillTimer(hwnd, TIMER_SAVE)
-			if app.save_pending do config.config_save(&app.cfg_path, &app.cfg)
-			app.save_pending = false
+			save_now(app)
+		case TIMER_DEVCHANGE:
+			win.KillTimer(hwnd, TIMER_DEVCHANGE)
+			if !reconcile(app) do retry_arm(app)
 		case TIMER_RETRY:
 			app.retries_left -= 1
-			if audio.engine_state(app.engine) != .Running {
-				devices_refresh(app)
-				if start_engine(app) do app.retries_left = 0
-			} else {
-				app.retries_left = 0
-			}
+			if reconcile(app) do app.retries_left = 0
 			if app.retries_left <= 0 do win.KillTimer(hwnd, TIMER_RETRY)
 		}
 		return 0
 
 	case WM_APP_TRAY:
 		switch u32(win.LOWORD(lp)) {
-		case win.NIN_SELECT, NIN_KEYSELECT: show_window(app, !app.visible)
+		case win.NIN_SELECT, NIN_KEYSELECT: show_window(app, !window_shown(app))
 		case win.WM_CONTEXTMENU:            tray_menu(app, i32(i16(win.LOWORD(wp))), i32(i16(win.HIWORD(wp))))
 		}
 		return 0
 
 	case WM_APP_DEVICE_LOST:
-		on_device_lost(app)
+		if audio.engine_state(app.engine) == .Device_Lost {
+			audio.engine_stop(app.engine)
+			if !reconcile(app) do retry_arm(app)
+		}
 		return 0
 
 	case win.WM_DEVICECHANGE:
-		// Hardware added/removed: event driven, so a missing device costs nothing while idle.
-		if wp == DBT_DEVNODES_CHANGED && audio.engine_state(app.engine) != .Running do retry_arm(app)
+		// Hardware added/removed, or the default device changed. Event driven: free while idle.
+		if wp == DBT_DEVNODES_CHANGED do win.SetTimer(hwnd, TIMER_DEVCHANGE, DEVCHANGE_MS, nil)
 		return 1
 
 	case WM_APP_SHOW:
@@ -273,6 +283,10 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 	case win.WM_HOTKEY:
 		action := int(wp) - 1
 		if action >= 0 && action < len(config.Hotkey_Action) do hotkey_action(app, config.Hotkey_Action(action))
+		return 0
+
+	case win.WM_ENDSESSION:
+		if wp != 0 do save_now(app) // logoff/shutdown inside the save debounce
 		return 0
 
 	case win.WM_SYSCOMMAND:
@@ -350,14 +364,15 @@ create_controls :: proc(app: ^App) {
 	}
 }
 
-// Layout in 96-DPI units, scaled. One row per control, in enum order.
+// Two columns of rows, then meters + status full width. 96-DPI units, scaled.
 @(private)
 apply_dpi :: proc(app: ^App) {
 	px :: proc(app: ^App, v: i32) -> i32 { return (v * i32(app.dpi) + 48) / 96 }
 
-	MARGIN :: 12; LABEL_W :: 96; CTRL_W :: 210; VALUE_W :: 56; GAP :: 4
-	ROW_H :: 26; CTRL_H :: 22; SECTION :: 8
-	CLIENT_W :: MARGIN + LABEL_W + GAP + CTRL_W + GAP + VALUE_W + MARGIN
+	MARGIN :: 12; LABEL_W :: 92; CTRL_W :: 160; VALUE_W :: 52; GAP :: 4
+	ROW_H :: 24; CTRL_H :: 22; SECTION :: 8; COL_GAP :: 20
+	COL_W    :: LABEL_W + GAP + CTRL_W + GAP + VALUE_W
+	CLIENT_W :: MARGIN + COL_W + COL_GAP + COL_W + MARGIN
 
 	// Font: the system message font at this DPI.
 	if app.font != nil do win.DeleteObject(win.HGDIOBJ(app.font))
@@ -370,33 +385,39 @@ apply_dpi :: proc(app: ^App) {
 
 	place :: proc(app: ^App, h: win.HWND, x, y, w, ht: i32) {
 		if h == nil do return
+		win.SendMessageW(h, win.WM_SETFONT, win.WPARAM(uintptr(app.font)), 0) // before sizing: combos size their list from the font
 		win.SetWindowPos(h, nil, x, y, w, ht, win.SWP_NOZORDER | win.SWP_NOACTIVATE)
-		win.SendMessageW(h, win.WM_SETFONT, win.WPARAM(uintptr(app.font)), 1)
 	}
 
-	x_label := px(app, MARGIN)
-	x_ctrl  := px(app, MARGIN + LABEL_W + GAP)
-	x_value := px(app, MARGIN + LABEL_W + GAP + CTRL_W + GAP)
-	y := px(app, MARGIN)
+	top := px(app, MARGIN)
+	x0 := px(app, MARGIN)
+	y := top
+	y_left := top
+	full_w := px(app, CLIENT_W - 2 * MARGIN)
 	for id in Control_ID {
 		s := &SPECS[id]
+		if s.column { y_left = y; y = top; x0 = px(app, MARGIN + COL_W + COL_GAP) }
+		if s.below  { y = max(y, y_left); x0 = px(app, MARGIN) }
 		if s.gap do y += px(app, SECTION)
+
+		x_ctrl  := x0 + px(app, LABEL_W + GAP)
+		x_value := x0 + px(app, LABEL_W + GAP + CTRL_W + GAP)
 		ly := y + px(app, 4) // static text baseline next to a 22px control
 		switch s.kind {
 		case .Combo:
-			place(app, app.labels[id], x_label, ly, px(app, LABEL_W), px(app, 18))
+			place(app, app.labels[id], x0, ly, px(app, LABEL_W), px(app, 18))
 			place(app, app.controls[id], x_ctrl, y, px(app, CTRL_W + GAP + VALUE_W), px(app, 240)) // height = drop list
 		case .Check:
-			place(app, app.controls[id], x_label, y, px(app, LABEL_W + GAP + CTRL_W), px(app, CTRL_H))
+			place(app, app.controls[id], x0, y, px(app, LABEL_W + GAP + CTRL_W), px(app, CTRL_H))
 		case .Slider:
-			place(app, app.labels[id], x_label + px(app, 16), ly, px(app, LABEL_W - 16), px(app, 18)) // indented under its section
+			place(app, app.labels[id], x0 + px(app, 16), ly, px(app, LABEL_W - 16), px(app, 18)) // indented under its section
 			place(app, app.controls[id], x_ctrl, y, px(app, CTRL_W), px(app, CTRL_H))
 			place(app, app.values[id], x_value, ly, px(app, VALUE_W), px(app, 18))
 		case .Meter:
-			place(app, app.labels[id], x_label, ly, px(app, LABEL_W), px(app, 18))
-			place(app, app.controls[id], x_ctrl, y + px(app, 5), px(app, CTRL_W + GAP + VALUE_W), px(app, 12))
+			place(app, app.labels[id], x0, ly, px(app, LABEL_W), px(app, 18))
+			place(app, app.controls[id], x_ctrl, y + px(app, 5), full_w - px(app, LABEL_W + GAP), px(app, 12))
 		case .Status:
-			place(app, app.controls[id], x_label, ly, px(app, CLIENT_W - 2 * MARGIN), px(app, 18))
+			place(app, app.controls[id], x0, ly, full_w, px(app, 18))
 		}
 		y += px(app, ROW_H)
 	}
@@ -451,12 +472,19 @@ params_from_control :: proc(app: ^App, id: Control_ID) {
 	arm_save(app)
 }
 
+// Fixed-point text without strconv's forced '+' sign.
+@(private)
+num_text :: proc(buf: []u8, v: f32, decimals: int) -> string {
+	s := strconv.write_float(buf, f64(v), 'f', decimals, 32)
+	return len(s) > 0 && s[0] == '+' ? s[1:] : s
+}
+
 @(private)
 value_text :: proc(app: ^App, id: Control_ID, v: f32) {
 	s := &SPECS[id]
 	num: [32]u8
 	txt: [48]u8
-	n := copy(txt[:], strconv.write_float(num[:], f64(v), 'f', s.step < 1 ? 1 : 0, 32))
+	n := copy(txt[:], num_text(num[:], v, s.step < 1 ? 1 : 0))
 	n += copy(txt[n:], s.unit)
 	w: [48]u16
 	win.SetWindowTextW(app.values[id], wstr(w[:], string(txt[:n])))
@@ -468,15 +496,15 @@ eq_label :: proc(buf: []u8, b: ^dsp.EQ_Band) -> string {
 	hz := b.freq_hz
 	n := 0
 	if hz >= 1000 {
-		n += copy(buf[n:], strconv.write_float(num[:], f64(hz / 1000), 'f', hz < 10000 && math.mod(hz, 1000) != 0 ? 1 : 0, 32))
+		n += copy(buf[n:], num_text(num[:], hz / 1000, hz < 10000 && math.mod(hz, 1000) != 0 ? 1 : 0))
 		n += copy(buf[n:], " kHz")
 	} else {
-		n += copy(buf[n:], strconv.write_float(num[:], f64(hz), 'f', 0, 32))
+		n += copy(buf[n:], num_text(num[:], hz, 0))
 		n += copy(buf[n:], " Hz")
 	}
 	switch b.kind {
-	case .Low_Shelf:           n += copy(buf[n:], " low")
-	case .High_Shelf:          n += copy(buf[n:], " high")
+	case .Low_Shelf:  n += copy(buf[n:], " low")
+	case .High_Shelf: n += copy(buf[n:], " high")
 	case .Peaking, .Off:
 	}
 	return string(buf[:n])
@@ -486,6 +514,12 @@ eq_label :: proc(buf: []u8, b: ^dsp.EQ_Band) -> string {
 arm_save :: proc(app: ^App) {
 	app.save_pending = true
 	win.SetTimer(app.hwnd, TIMER_SAVE, SAVE_MS, nil) // re-arming resets the countdown
+}
+
+@(private)
+save_now :: proc(app: ^App) {
+	if app.save_pending && app.cfg_path[0] != 0 do config.config_save(&app.cfg_path, &app.cfg)
+	app.save_pending = false
 }
 
 @(private)
@@ -505,18 +539,21 @@ meters_update :: proc(app: ^App) {
 	set(app.controls[.Meter_GR],  i32(clamp(st.comp_gr_db * 10, 0, METER_RANGE)))
 }
 
+// Visible and not minimized (Win+D minimizes without WM_SYSCOMMAND).
+@(private)
+window_shown :: proc(app: ^App) -> bool {
+	return app.visible && !win.IsIconic(app.hwnd)
+}
+
 @(private)
 show_window :: proc(app: ^App, show: bool) {
 	app.visible = show
 	if show {
-		win.ShowWindow(app.hwnd, win.SW_SHOW)
+		win.ShowWindow(app.hwnd, win.SW_RESTORE)
 		win.SetForegroundWindow(app.hwnd)
 		shared.meters_load(app.meters) // drop the peak held while hidden
-		if audio.engine_state(app.engine) != .Running {
-			devices_refresh(app)
-			if !start_engine(app) do retry_arm(app)
-		}
 		win.SetTimer(app.hwnd, TIMER_METER, METER_MS, nil)
+		if !audio.engine_running(app.engine) && !reconcile(app) do retry_arm(app)
 	} else {
 		win.KillTimer(app.hwnd, TIMER_METER) // zero wakeups in the tray
 		win.ShowWindow(app.hwnd, win.SW_HIDE)
@@ -527,37 +564,96 @@ show_window :: proc(app: ^App, show: bool) {
 // Devices
 // ---------------------------------------------------------------------------
 
-// Re-enumerate and refill both combos (index 0 = default mic / auto VB-Cable).
+// Re-enumerate. Refill the combos (index 0 = default mic / auto VB-Cable) only if the list
+// changed, so a retry tick never closes an open dropdown.
 @(private)
 devices_refresh :: proc(app: ^App) {
 	audio.engine_enumerate(app.engine, &app.devices)
+	d := &app.devices
+
+	h := u64(14695981039346656037) // FNV-1a over names + default flags
+	mix :: proc(h: ^u64, b: u8) { h^ = (h^ ~ u64(b)) * 1099511628211 }
+	for &dev in d.capture[:d.capture_count] {
+		for b in transmute([]u8)audio.device_name(&dev) do mix(&h, b)
+		mix(&h, dev.is_default ? 1 : 0)
+	}
+	mix(&h, 0xFF)
+	for &dev in d.playback[:d.playback_count] {
+		for b in transmute([]u8)audio.device_name(&dev) do mix(&h, b)
+		mix(&h, dev.is_default ? 1 : 0)
+	}
+	if h == app.devices_hash do return
+	app.devices_hash = h
+
 	fill :: proc(combo: win.HWND, devs: []audio.Device_Info, first: win.wstring, chosen: string) {
 		win.SendMessageW(combo, win.CB_RESETCONTENT, 0, 0)
 		win.SendMessageW(combo, win.CB_ADDSTRING, 0, win.LPARAM(transmute(uintptr)first))
 		sel := 0
-		for &d, i in devs {
+		for &dev, i in devs {
 			w: [260]u16
-			name := audio.device_name(&d)
+			name := audio.device_name(&dev)
 			win.SendMessageW(combo, win.CB_ADDSTRING, 0, win.LPARAM(transmute(uintptr)wstr(w[:], name)))
 			if name == chosen do sel = i + 1
 		}
 		win.SendMessageW(combo, win.CB_SETCURSEL, win.WPARAM(sel), 0)
 	}
-	d := &app.devices
 	fill(app.controls[.Capture_Device], d.capture[:d.capture_count], "Default", config.name_string(&app.cfg.devices.capture))
 	fill(app.controls[.Playback_Device], d.playback[:d.playback_count], "VB-Cable (auto)", config.name_string(&app.cfg.devices.playback))
 }
 
-// Saved playback name, or the first VB-Cable input when nothing is chosen yet.
+// Saved mic if connected, else the current Windows default (a mic fallback is harmless).
 @(private)
-playback_choice :: proc(app: ^App) -> string {
-	if name := config.name_string(&app.cfg.devices.playback); len(name) > 0 do return name
+capture_target :: proc(app: ^App) -> ^audio.Device_Info {
 	d := &app.devices
-	for &dev in d.playback[:d.playback_count] {
+	devs := d.capture[:d.capture_count]
+	if dev := audio.device_find(devs, config.name_string(&app.cfg.devices.capture)); dev != nil do return dev
+	return audio.device_default(devs)
+}
+
+// Saved output, or the first VB-Cable input when none is saved. Never the default output:
+// that's usually speakers, and mic → speakers howls.
+@(private)
+playback_target :: proc(app: ^App) -> ^audio.Device_Info {
+	d := &app.devices
+	devs := d.playback[:d.playback_count]
+	if name := config.name_string(&app.cfg.devices.playback); len(name) > 0 do return audio.device_find(devs, name)
+	for &dev in devs {
 		name := audio.device_name(&dev)
-		if len(name) >= 11 && name[:11] == "CABLE Input" do return name
+		if len(name) >= 11 && name[:11] == "CABLE Input" do return &dev
 	}
-	return ""
+	return nil
+}
+
+// Make the open devices match the wanted ones. Restarts only on a mismatch or a dead device,
+// so it's cheap to call from every trigger (startup, device change, loss, window shown).
+@(private)
+reconcile :: proc(app: ^App) -> bool {
+	devices_refresh(app)
+	play := playback_target(app)
+	if play == nil {
+		audio.engine_stop(app.engine)
+		app.open_capture.len, app.open_playback.len = 0, 0
+		saved := config.name_string(&app.cfg.devices.playback)
+		status(app, saved == "" ? "VB-Cable not found. Install it, or pick an output." : "Output device not connected.")
+		return false
+	}
+	cap := capture_target(app)
+	cap_name := cap != nil ? audio.device_name(cap) : ""
+	if audio.engine_running(app.engine) &&
+	   config.name_string(&app.open_playback) == audio.device_name(play) &&
+	   config.name_string(&app.open_capture) == cap_name {
+		return true
+	}
+
+	ok := audio.engine_start(app.engine, cap != nil ? &cap.id : nil, &play.id, audio.DEFAULT_PERIOD_FRAMES)
+	if ok {
+		config.name_set(&app.open_capture, cap_name)
+		config.name_set(&app.open_playback, audio.device_name(play))
+	} else {
+		app.open_capture.len, app.open_playback.len = 0, 0
+	}
+	status(app, ok ? "Running" : "Couldn't open the audio devices.")
+	return ok
 }
 
 @(private)
@@ -572,25 +668,8 @@ device_from_combo :: proc(app: ^App, id: Control_ID) {
 		if sel > 0 && sel <= d.playback_count do name = audio.device_name(&d.playback[sel - 1])
 		config.name_set(&app.cfg.devices.playback, name)
 	}
-	if !start_engine(app) do retry_arm(app)
+	if !reconcile(app) do retry_arm(app)
 	arm_save(app)
-}
-
-@(private)
-start_engine :: proc(app: ^App) -> bool {
-	d := &app.devices
-	pname := playback_choice(app)
-	play := audio.device_find(d.playback[:d.playback_count], pname)
-	if play == nil {
-		// Never fall back to the default output: that's usually speakers, and mic → speakers howls.
-		audio.engine_stop(app.engine)
-		status(app, len(pname) == 0 ? "VB-Cable not found. Install it, or pick an output." : "Output device not connected.")
-		return false
-	}
-	cap := audio.device_find(d.capture[:d.capture_count], config.name_string(&app.cfg.devices.capture)) // nil = default mic
-	ok := audio.engine_start(app.engine, cap, play, audio.DEFAULT_PERIOD_FRAMES)
-	status(app, ok ? "Running" : "Couldn't open the audio devices.")
-	return ok
 }
 
 // Bounded retry: RETRY_MAX ticks, then idle until a device change or the window opens.
@@ -598,15 +677,6 @@ start_engine :: proc(app: ^App) -> bool {
 retry_arm :: proc(app: ^App) {
 	app.retries_left = RETRY_MAX
 	win.SetTimer(app.hwnd, TIMER_RETRY, RETRY_MS, nil)
-}
-
-// Posted from the miniaudio notification thread.
-@(private)
-on_device_lost :: proc(app: ^App) {
-	if audio.engine_state(app.engine) != .Device_Lost do return
-	audio.engine_stop(app.engine)
-	status(app, "Device lost. Retrying...")
-	retry_arm(app)
 }
 
 @(private)
@@ -618,6 +688,14 @@ status :: proc(app: ^App, s: string) {
 // ---------------------------------------------------------------------------
 // Tray
 // ---------------------------------------------------------------------------
+
+@(private)
+load_icon :: proc(app: ^App, metric: i32) -> win.HICON {
+	sz := win.GetSystemMetricsForDpi(metric, app.dpi if app.dpi != 0 else 96)
+	icon := win.HICON(win.LoadImageW(app.hinst, cast(win.wstring)win.MAKEINTRESOURCEW(ICON_ID), win.IMAGE_ICON, sz, sz, 0))
+	if icon == nil do icon = win.LoadIconW(nil, cast(win.wstring)win.MAKEINTRESOURCEW(IDI_APPLICATION))
+	return icon
+}
 
 @(private)
 tray_add :: proc(app: ^App, icon: win.HICON) {
@@ -646,7 +724,8 @@ tray_tip :: proc(app: ^App) {
 tray_menu :: proc(app: ^App, x, y: i32) {
 	m := win.CreatePopupMenu()
 	defer win.DestroyMenu(m)
-	win.AppendMenuW(m, win.MF_STRING, MENU_SHOW, app.visible ? "Hide" : "Show")
+	shown := window_shown(app)
+	win.AppendMenuW(m, win.MF_STRING, MENU_SHOW, shown ? "Hide" : "Show")
 	win.AppendMenuW(m, win.MF_STRING | (app.cfg.params.bypass ? win.MF_CHECKED : 0), MENU_BYPASS, "Bypass")
 	win.AppendMenuW(m, win.MF_SEPARATOR, 0, nil)
 	win.AppendMenuW(m, win.MF_STRING, MENU_QUIT, "Quit")
@@ -656,7 +735,7 @@ tray_menu :: proc(app: ^App, x, y: i32) {
 	win.PostMessageW(app.hwnd, win.WM_NULL, 0, 0)
 
 	switch cmd {
-	case MENU_SHOW:   show_window(app, !app.visible)
+	case MENU_SHOW:   show_window(app, !shown)
 	case MENU_BYPASS: set_bypass(app, !app.cfg.params.bypass)
 	case MENU_QUIT:   win.DestroyWindow(app.hwnd)
 	}

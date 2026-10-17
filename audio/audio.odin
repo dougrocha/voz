@@ -42,6 +42,12 @@ engine_state :: proc "contextless" (e: ^Engine) -> Engine_State {
 	return intrinsics.atomic_load_explicit(&e.state, .Acquire)
 }
 
+// UI thread. True only if we started the device and miniaudio still has it running.
+// An unplugged explicit device can stop without any notification, so the UI checks this.
+engine_running :: proc(e: ^Engine) -> bool {
+	return e.has_dev && engine_state(e) == .Running && ma.device_get_state(&e.device) == .started
+}
+
 engine_init :: proc(e: ^Engine, x: ^shared.Param_Exchange, m: ^shared.Meters) -> bool {
 	e.exchange, e.meters = x, m
 	backends := [1]ma.backend{.wasapi}
@@ -84,6 +90,9 @@ engine_start :: proc(e: ^Engine, capture, playback: ^ma.device_id, period_frames
 	cfg.playback.channels         = 1
 	cfg.playback.shareMode        = .shared
 	cfg.wasapi.usage              = .pro_audio // MMCSS "Pro Audio" on the callback thread
+	// No auto rerouting: miniaudio would stop/restart the device from a COM thread behind our
+	// back. The UI resolves "default" to an explicit device and reconciles on device changes.
+	cfg.wasapi.noAutoStreamRouting = true
 
 	if ma.device_init(&e.ctx, &cfg, &e.device) != .SUCCESS do return false
 	e.has_dev = true
@@ -174,9 +183,14 @@ device_name :: proc "contextless" (d: ^Device_Info) -> string {
 	return string(d.name[:d.name_len])
 }
 
-// Finds a device by exact UTF-8 name; returns nil (system default) when not found.
-device_find :: proc "contextless" (devs: []Device_Info, name: string) -> ^ma.device_id {
+// Finds a device by exact UTF-8 name; nil when not found.
+device_find :: proc "contextless" (devs: []Device_Info, name: string) -> ^Device_Info {
 	if len(name) == 0 do return nil
-	for &d in devs do if device_name(&d) == name do return &d.id
+	for &d in devs do if device_name(&d) == name do return &d
+	return nil
+}
+
+device_default :: proc "contextless" (devs: []Device_Info) -> ^Device_Info {
+	for &d in devs do if d.is_default do return &d
 	return nil
 }
