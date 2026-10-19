@@ -1,6 +1,7 @@
 package dsp
 
 import "core:math"
+import x86 "core:simd/x86"
 
 // Mono f32 block processing. No allocations. Each stage runs as its own tight loop over the
 // block so coefficients stay in registers. Transcendentals (pow/log/exp) only run when params
@@ -14,6 +15,18 @@ DENORMAL_EPS  :: f32(1e-15)
 
 db_to_lin :: #force_inline proc "contextless" (db: f32) -> f32 { return math.pow(f32(10), db / 20) }
 lin_to_db :: #force_inline proc "contextless" (x: f32) -> f32  { return 20 * math.log10(max(x, f32(1e-9))) }
+
+// Flush-to-zero + denormals-are-zero for the calling thread (MXCSR). Our stages flush their own
+// state per block, but RNNoise's C code doesn't: its filters and GRU decay into denormals after
+// speech stops, roughly doubling its cost. Call at the top of every audio callback.
+@(enable_target_feature = "sse")
+flush_denormals :: proc "contextless" () {
+	when ODIN_ARCH == .amd64 {
+		MXCSR_FTZ :: 0x8000
+		MXCSR_DAZ :: 0x0040
+		x86._mm_setcsr(x86._mm_getcsr() | MXCSR_FTZ | MXCSR_DAZ)
+	}
+}
 
 // One-pole smoothing coefficient for a time constant in ms at sample rate fs.
 time_coef :: proc "contextless" (ms, fs: f32) -> f32 {

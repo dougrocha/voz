@@ -143,6 +143,7 @@ engine_stop :: proc(e: ^Engine) {
 data_callback :: proc "c" (dev: ^ma.device, output, input: rawptr, frames: u32) {
 	e := (^Engine)(dev.pUserData)
 	t0 := intrinsics.read_cycle_counter()
+	dsp.flush_denormals() // MXCSR is per thread; cheap enough to set every callback
 
 	p, changed := shared.exchange_acquire(e.exchange)
 	if changed do dsp.chain_apply_params(&e.chain, p, dsp.SAMPLE_RATE)

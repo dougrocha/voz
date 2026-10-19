@@ -10,7 +10,7 @@ No implementation here — types, signatures, data flow, and the performance rul
 | Budget | Target | How |
 |---|---|---|
 | Idle CPU (window hidden) | ~0% outside the audio callback | No timers, no polling; UI thread blocks in `GetMessageW` |
-| Audio CPU | < 0.5% of one core without noise suppression; ~1% with it (11700K-class) | Block processing, coefficients only on change, no transcendentals per sample. RNNoise is the one heavy stage: ~1.5% of a 2.1 GHz Xeon vCPU (measured). |
+| Audio CPU | < 0.5% of one core without noise suppression; ~1% with it (11700K-class) | Block processing, coefficients only on change, no transcendentals per sample. RNNoise is the one heavy stage: ~1.5% of a 2.1 GHz Xeon vCPU. Full chain on the dev desktop: ~0.9% on noise, ~0.7% on silence (measured, FTZ/DAZ on). |
 | Heap after init | **0 allocations** | All state in fixed-size globals; `context.allocator` set to a panic allocator after `init` in debug builds |
 | Working set | a few MB (mostly OS + miniaudio) | No GUI framework, no runtime asset loading |
 | Latency | ~10–20 ms, +20 ms with noise suppression | 48 kHz, small fixed period, shared-mode WASAPI; RNNoise: 10 ms window overlap + 1 frame lookahead |
@@ -307,7 +307,7 @@ The current DSP is correct but does too much math per sample:
 | `db_to_lin(output_db)` per call | Precompute linear gains in `chain_apply_params` |
 | Gate branch per sample | Keep, it's cheap; optionally evaluate target per sub-block |
 | Biquad cascade | Fine as is (5 mul/4 add per stage); disabled bands skipped by `eq_count`, not branched |
-| Denormals | Set FTZ/DAZ in MXCSR at the start of the callback, or add a tiny DC offset; denormals are a classic CPU spike in silent tails |
+| Denormals | `dsp.flush_denormals` sets FTZ/DAZ in MXCSR at the top of every callback. Our stages also flush their state per block, but RNNoise's C code doesn't: without FTZ/DAZ its silent tail after speech measured 10% of a core instead of 0.7% |
 
 Rough cost after the pass: about 30 multiply-adds per sample × 48k ≈ 1.5 M flops/s. That's negligible.
 

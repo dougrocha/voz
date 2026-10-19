@@ -186,14 +186,22 @@ chain_cost :: proc(t: ^testing.T) {
 	p := dsp.params_default() // includes noise suppression
 	ch: dsp.Chain
 	dsp.chain_init(&ch, &p, FS, st)
-	buf: [480]f32
+	dsp.flush_denormals() // as the audio callback does
+	noise, buf: [480]f32
 	rng := Lcg{3}
-	for &s in buf do s = 0.3 * lcg_next(&rng)
-	BLOCKS :: 100 * 60 // 60 s of audio
-	start := time.tick_now()
-	for _ in 0 ..< BLOCKS do dsp.chain_process(&ch, buf[:])
-	elapsed := time.duration_seconds(time.tick_since(start))
-	log.infof("60 s of audio in %.2f ms -> %.4f%% of one core", elapsed * 1000, elapsed / 60 * 100)
+	for &s in noise do s = 0.3 * lcg_next(&rng)
+	BLOCKS :: 100 * 30 // 30 s of audio per case
+	// Steady input, then silence: the tail is where RNNoise's state decays toward denormals.
+	for silent in ([2]bool{false, true}) {
+		start := time.tick_now()
+		for _ in 0 ..< BLOCKS {
+			buf = silent ? {} : noise
+			dsp.chain_process(&ch, buf[:])
+		}
+		elapsed := time.duration_seconds(time.tick_since(start))
+		log.infof("%s: 30 s of audio in %.2f ms -> %.4f%% of one core",
+			silent ? "silence" : "noise  ", elapsed * 1000, elapsed / 30 * 100)
+	}
 }
 
 // ---------------------------------------------------------------------------
