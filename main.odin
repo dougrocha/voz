@@ -10,7 +10,7 @@ import "shared"
 import "ui"
 
 // All long-lived state is global and fixed-size. Nothing is heap allocated after init.
-// Meters and the param exchange live in the Link, shared with voz-settings.exe (PLAN §14).
+// Meters and the param exchange live in the Link, shared with voz-settings.exe.
 g_link_local: shared.Link // used only if the shared mapping can't be created
 g_engine:   audio.Engine
 g_app:      ui.App

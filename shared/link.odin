@@ -3,7 +3,7 @@ package shared
 import "../dsp"
 
 // ---------------------------------------------------------------------------
-// Link: the block the core shares with an out-of-process settings frontend (PLAN §14).
+// Link: the block the core shares with an out-of-process settings frontend.
 // The core keeps its Meters and Param_Exchange inside it, so the audio thread is unchanged.
 // The header lets a foreign frontend (C#) check its mirrors before touching anything.
 // ---------------------------------------------------------------------------

@@ -9,7 +9,7 @@ namespace VozSettings;
 public readonly record struct MeterSnapshot(
     float InPeak, float OutPeak, float GateGain, float CompGrDb, float Vad, bool NsSuspended);
 
-// The shared block the core creates (shared/link.odin, PLAN §14). Mirrors must match the
+// The shared block the core creates (shared/link.odin). Mirrors must match the
 // header's sizes and offsets; anything else is a different voz version and is refused.
 public sealed unsafe class CoreLink : IDisposable
 {
