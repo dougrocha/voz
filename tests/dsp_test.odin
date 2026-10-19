@@ -316,4 +316,22 @@ link_header :: proc(t: ^testing.T) {
 	testing.expect(t, uintptr(l.meters_offset) == offset_of(shared.Link, meters))
 	testing.expect(t, uintptr(l.exchange_offset) == offset_of(shared.Link, exchange))
 	testing.expect(t, l.params_size == size_of(dsp.Params))
+	testing.expect(t, uintptr(l.state_offset) == offset_of(shared.Link, state) && l.state_size == size_of(shared.Link_State))
+	testing.expect(t, l.state.capture_sel == -1 && l.state.playback_sel == -1 && l.state.params == dsp.params_default())
+}
+
+// settings/CoreLink.cs mirrors these structs field for field. If this fails, update the C# mirror
+// (and LINK_VERSION), then the numbers here.
+@(test)
+link_layout_contract :: proc(t: ^testing.T) {
+	testing.expect_value(t, size_of(dsp.EQ_Band), 16)
+	testing.expect_value(t, size_of(dsp.Params), 144)
+	testing.expect_value(t, offset_of(dsp.Params, eq), 52)
+	testing.expect_value(t, offset_of(dsp.Params, comp_on), 116)
+	testing.expect_value(t, offset_of(dsp.Params, output_gain_db), 140)
+	testing.expect_value(t, size_of(shared.Link_State), 17068)
+	testing.expect_value(t, offset_of(shared.Link_State, status), 168)
+	testing.expect_value(t, offset_of(shared.Link, core_hwnd), 40)
+	testing.expect_value(t, offset_of(shared.Link, seq), 48)
+	testing.expect_value(t, offset_of(shared.Link, state), 524)
 }

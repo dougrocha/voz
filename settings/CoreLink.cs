@@ -1,29 +1,108 @@
 using System;
 using System.Diagnostics;
 using System.IO.MemoryMappedFiles;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 
 namespace VozSettings;
+
+// ---------------------------------------------------------------------------
+// Mirrors of the core's structs (shared/link.odin, dsp/params.odin), field for field.
+// tests/dsp_test.odin pins the Odin layout; CoreLink.TryOpen checks sizes against the header.
+// Bools are bytes (Odin bool is 1 byte); padding follows the same C rules on both sides.
+// ---------------------------------------------------------------------------
+
+[StructLayout(LayoutKind.Sequential)]
+public struct EqBand { public byte Kind; public float FreqHz, Q, GainDb; }
+
+[InlineArray(4)]
+public struct EqBands { EqBand band; }
+
+[StructLayout(LayoutKind.Sequential)]
+public struct Params
+{
+    public byte Bypass;
+    public float InputGainDb;
+    public byte HighpassOn;
+    public float HighpassHz;
+    public byte NsOn;
+    public float NsStrength; // 0..1
+    public byte GateOn;
+    public byte GateVoice;
+    public float GateVoiceThresh;
+    public float GateThreshDb, GateFloorDb, GateAttackMs, GateHoldMs, GateReleaseMs;
+    public EqBands Eq;
+    public byte CompOn;
+    public float CompThreshDb, CompRatio, CompAttackMs, CompReleaseMs, CompMakeupDb;
+    public float OutputGainDb;
+}
+
+[InlineArray(256)]
+public struct NameBytes { byte b; }
+
+[StructLayout(LayoutKind.Sequential)]
+public struct LinkName
+{
+    public uint Len;
+    public NameBytes Text;
+
+    public override readonly string ToString()
+    {
+        ReadOnlySpan<byte> bytes = Text;
+        return Encoding.UTF8.GetString(bytes[..(int)Math.Min(Len, 256)]);
+    }
+
+    public static LinkName From(string s)
+    {
+        var n = new LinkName();
+        byte[] utf8 = Encoding.UTF8.GetBytes(s);
+        n.Len = (uint)Math.Min(utf8.Length, 256); // names come from the core, so they fit
+        utf8.AsSpan(0, (int)n.Len).CopyTo(n.Text);
+        return n;
+    }
+}
+
+[InlineArray(32)]
+public struct LinkNames { LinkName name; }
+
+[StructLayout(LayoutKind.Sequential)]
+public struct LinkState
+{
+    public Params Params;
+    public uint CaptureCount, PlaybackCount;
+    public int CaptureSel, PlaybackSel, CaptureDefault; // -1 = default / auto / none
+    public uint StatusKind;                             // 0 ok, 1 warn, 2 error
+    public LinkName Status;
+    public LinkNames Capture;
+    public LinkNames Playback;
+}
 
 // Live meters from voz.exe: a read-and-reset snapshot, same as the core's meters_load.
 public readonly record struct MeterSnapshot(
     float InPeak, float OutPeak, float GateGain, float CompGrDb, float Vad, bool NsSuspended);
 
-// The shared block the core creates (shared/link.odin). Mirrors must match the
-// header's sizes and offsets; anything else is a different voz version and is refused.
-public sealed unsafe class CoreLink : IDisposable
+// The shared block the core creates (shared/link.odin). State comes from the core under a
+// sequence lock; changes go back as WM_COPYDATA commands to the core's window, so the core
+// stays the only writer of its params, devices and config file.
+public sealed unsafe partial class CoreLink : IDisposable
 {
     const string Name = @"Local\voz.link";
-    const uint Magic = 0x6B6E_6C76, Version = 1;
+    const uint Magic = 0x6B6E_6C76, Version = 2;
     const uint MetersSize = 7 * sizeof(uint);
 
-    // Header field offsets (u32 each), as in shared.Link.
-    const int OffMagic = 0, OffVersion = 4, OffMetersOffset = 12, OffMetersSize = 16, OffCorePid = 28;
+    // Header field offsets (u32 unless noted), as in shared.Link.
+    const int OffMagic = 0, OffVersion = 4, OffMetersOffset = 12, OffMetersSize = 16, OffParamsSize = 24,
+        OffCorePid = 28, OffStateOffset = 32, OffStateSize = 36, OffCoreHwnd = 40 /* u64 */, OffSeq = 48;
+
+    enum Cmd : uint { SetParams = 1, SetCapture = 2, SetPlayback = 3 }
 
     readonly MemoryMappedFile file;
     readonly MemoryMappedViewAccessor view;
     readonly byte* basePtr;
     readonly uint* meters;
+    readonly LinkState* state;
     readonly Process? core;
 
     CoreLink(MemoryMappedFile file, MemoryMappedViewAccessor view, byte* basePtr, Process? core)
@@ -33,6 +112,7 @@ public sealed unsafe class CoreLink : IDisposable
         this.basePtr = basePtr;
         this.core = core;
         meters = (uint*)(basePtr + *(uint*)(basePtr + OffMetersOffset));
+        state = (LinkState*)(basePtr + *(uint*)(basePtr + OffStateOffset));
     }
 
     // Null when voz isn't running; `error` says why when it's running but incompatible.
@@ -49,7 +129,9 @@ public sealed unsafe class CoreLink : IDisposable
         p += view.PointerOffset;
 
         uint U(int off) => *(uint*)(p + off);
-        if (Volatile.Read(ref *(uint*)(p + OffMagic)) != Magic || U(OffVersion) != Version || U(OffMetersSize) != MetersSize)
+        bool ok = Volatile.Read(ref *(uint*)(p + OffMagic)) == Magic && U(OffVersion) == Version &&
+            U(OffMetersSize) == MetersSize && U(OffParamsSize) == sizeof(Params) && U(OffStateSize) == sizeof(LinkState);
+        if (!ok)
         {
             error = "voz and voz-settings are different versions";
             view.SafeMemoryMappedViewHandle.ReleasePointer();
@@ -65,6 +147,23 @@ public sealed unsafe class CoreLink : IDisposable
 
     public bool CoreAlive => core is { HasExited: false };
 
+    // Sequence number of the core's state; changes whenever the core rewrites it.
+    public uint StateSeq => Volatile.Read(ref *(uint*)(basePtr + OffSeq));
+
+    // A consistent copy of the core's state (retries while the core is mid-write).
+    public LinkState ReadState(out uint seq)
+    {
+        uint* s = (uint*)(basePtr + OffSeq);
+        for (var spin = new SpinWait(); ; spin.SpinOnce())
+        {
+            uint s1 = Volatile.Read(ref *s);
+            if ((s1 & 1) != 0) continue;
+            LinkState copy = *state;
+            Interlocked.MemoryBarrier();
+            if (Volatile.Read(ref *s) == s1) { seq = s1; return copy; }
+        }
+    }
+
     public MeterSnapshot ReadMeters()
     {
         // Field order of shared.Meters: in_peak, out_peak, gate_gain, comp_gr_db, vad, ns_suspended, xruns.
@@ -77,6 +176,37 @@ public sealed unsafe class CoreLink : IDisposable
             Vad: F(Volatile.Read(ref meters[4])),
             NsSuspended: Volatile.Read(ref meters[5]) != 0);
     }
+
+    public bool SetParams(in Params p)
+    {
+        fixed (Params* ptr = &p) return Send(Cmd.SetParams, ptr, sizeof(Params));
+    }
+
+    // Empty name = Windows default mic / VB-Cable (auto).
+    public bool SetCapture(string name) => SendName(Cmd.SetCapture, name);
+    public bool SetPlayback(string name) => SendName(Cmd.SetPlayback, name);
+
+    bool SendName(Cmd cmd, string name)
+    {
+        var n = LinkName.From(name);
+        return Send(cmd, &n, sizeof(LinkName));
+    }
+
+    // Synchronous: when this returns, the core has applied the command and rewritten its state.
+    bool Send(Cmd cmd, void* data, int size)
+    {
+        nint hwnd = (nint)Volatile.Read(ref *(ulong*)(basePtr + OffCoreHwnd));
+        if (hwnd == 0) return false;
+        var cds = new CopyDataStruct { dwData = (nuint)cmd, cbData = (uint)size, lpData = data };
+        const uint WM_COPYDATA = 0x004A, SMTO_ABORTIFHUNG = 0x0002;
+        return SendMessageTimeoutW(hwnd, WM_COPYDATA, 0, (nint)(&cds), SMTO_ABORTIFHUNG, 500, out nint result) != 0 && result != 0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct CopyDataStruct { public nuint dwData; public uint cbData; public void* lpData; }
+
+    [LibraryImport("user32.dll")]
+    private static partial nint SendMessageTimeoutW(nint hwnd, uint msg, nint wParam, nint lParam, uint flags, uint timeoutMs, out nint result);
 
     public void Dispose()
     {

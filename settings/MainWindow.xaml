@@ -43,7 +43,7 @@
             </Border>
 
             <!-- Settings -->
-            <ScrollViewer Grid.Column="1">
+            <ScrollViewer x:Name="SettingsScroll" Grid.Column="1" IsEnabled="False">
                 <StackPanel Spacing="4" Padding="0,0,14,0">
                     <TextBlock Text="Devices" Margin="1,0,0,4" Style="{StaticResource BodyStrongTextBlockStyle}" />
                     <Border Style="{StaticResource Card}">
@@ -52,11 +52,7 @@
                                 <TextBlock Text="Microphone" Style="{StaticResource CardTitle}" />
                                 <TextBlock Text="What voz listens to" Style="{StaticResource CardHint}" />
                             </StackPanel>
-                            <ComboBox Grid.Column="1" Width="240" SelectedIndex="0">
-                                <x:String>Default (Shure MV7+)</x:String>
-                                <x:String>Shure MV7+</x:String>
-                                <x:String>Microphone (Realtek Audio)</x:String>
-                            </ComboBox>
+                            <ComboBox x:Name="CaptureBox" Grid.Column="1" Width="240" SelectionChanged="Capture_Changed" />
                         </Grid>
                     </Border>
                     <Border Style="{StaticResource Card}">
@@ -65,9 +61,7 @@
                                 <TextBlock Text="Output" Style="{StaticResource CardTitle}" />
                                 <TextBlock Text="Apps pick CABLE Output as their mic" Style="{StaticResource CardHint}" />
                             </StackPanel>
-                            <ComboBox Grid.Column="1" Width="240" SelectedIndex="0">
-                                <x:String>CABLE Input (VB-Audio Virtual Cable)</x:String>
-                            </ComboBox>
+                            <ComboBox x:Name="PlaybackBox" Grid.Column="1" Width="240" SelectionChanged="Playback_Changed" />
                         </Grid>
                     </Border>
 
@@ -80,9 +74,9 @@
                                     <TextBlock Text="Noise suppression" Style="{StaticResource CardTitle}" />
                                     <TextBlock Text="RNNoise · removes fans, keyboards, hum" Style="{StaticResource CardHint}" />
                                 </StackPanel>
-                                <ToggleSwitch x:Name="NsToggle" Grid.Column="2" IsOn="True" OnContent="" OffContent="" MinWidth="0" />
+                                <ToggleSwitch x:Name="NsToggle" Grid.Column="2" Toggled="Param_Changed" OnContent="" OffContent="" MinWidth="0" />
                             </Grid>
-                            <Slider Header="Strength" Minimum="0" Maximum="100" Value="100" StepFrequency="5"
+                            <Slider x:Name="NsStrength" Header="Strength (%)" Minimum="0" Maximum="100" StepFrequency="5" ValueChanged="Param_Changed"
                                     IsEnabled="{x:Bind NsToggle.IsOn, Mode=OneWay}" Margin="32,0,0,0" />
                         </StackPanel>
                     </Border>
@@ -94,11 +88,11 @@
                                     <TextBlock Text="Noise gate" Style="{StaticResource CardTitle}" />
                                     <TextBlock Text="Mutes between words" Style="{StaticResource CardHint}" />
                                 </StackPanel>
-                                <ToggleSwitch x:Name="GateToggle" Grid.Column="2" IsOn="True" OnContent="" OffContent="" MinWidth="0" />
+                                <ToggleSwitch x:Name="GateToggle" Grid.Column="2" Toggled="Param_Changed" OnContent="" OffContent="" MinWidth="0" />
                             </Grid>
-                            <Slider x:Name="GateSlider" Header="Threshold (dB)" Minimum="-80" Maximum="0" Value="-48" StepFrequency="0.5"
-                                    IsEnabled="{x:Bind GateToggle.IsOn, Mode=OneWay}" Margin="32,0,0,0" ValueChanged="Thresholds_Changed" />
-                            <CheckBox Content="Open only when voice is detected" IsChecked="True" Margin="32,0,0,0"
+                            <Slider x:Name="GateSlider" Header="Threshold (dB)" Minimum="-90" Maximum="0" StepFrequency="0.5"
+                                    IsEnabled="{x:Bind GateToggle.IsOn, Mode=OneWay}" Margin="32,0,0,0" ValueChanged="Param_Changed" />
+                            <CheckBox x:Name="GateVoice" Content="Open only when voice is detected" Margin="32,0,0,0" Click="Param_Changed"
                                       IsEnabled="{x:Bind GateToggle.IsOn, Mode=OneWay}" />
                         </StackPanel>
                     </Border>
@@ -110,12 +104,12 @@
                                     <TextBlock Text="Compressor" Style="{StaticResource CardTitle}" />
                                     <TextBlock Text="Evens out loud and quiet speech" Style="{StaticResource CardHint}" />
                                 </StackPanel>
-                                <ToggleSwitch x:Name="CompToggle" Grid.Column="2" IsOn="True" OnContent="" OffContent="" MinWidth="0" />
+                                <ToggleSwitch x:Name="CompToggle" Grid.Column="2" Toggled="Param_Changed" OnContent="" OffContent="" MinWidth="0" />
                             </Grid>
                             <Grid ColumnDefinitions="*,*" ColumnSpacing="16" Margin="32,0,0,0">
-                                <Slider x:Name="CompSlider" Header="Threshold (dB)" Minimum="-60" Maximum="0" Value="-18" StepFrequency="0.5"
-                                        IsEnabled="{x:Bind CompToggle.IsOn, Mode=OneWay}" ValueChanged="Thresholds_Changed" />
-                                <Slider Grid.Column="1" Header="Ratio" Minimum="1" Maximum="10" Value="3" StepFrequency="0.5"
+                                <Slider x:Name="CompSlider" Header="Threshold (dB)" Minimum="-60" Maximum="0" StepFrequency="0.5"
+                                        IsEnabled="{x:Bind CompToggle.IsOn, Mode=OneWay}" ValueChanged="Param_Changed" />
+                                <Slider x:Name="CompRatio" Grid.Column="1" Header="Ratio" Minimum="1" Maximum="20" StepFrequency="0.5" ValueChanged="Param_Changed"
                                         IsEnabled="{x:Bind CompToggle.IsOn, Mode=OneWay}" />
                             </Grid>
                         </StackPanel>
@@ -126,13 +120,13 @@
                                 <TextBlock Text="Output gain" Style="{StaticResource CardTitle}" />
                                 <TextBlock Text="After the whole chain" Style="{StaticResource CardHint}" />
                             </StackPanel>
-                            <Slider Grid.Column="1" Minimum="-24" Maximum="24" Value="0" StepFrequency="0.5" VerticalAlignment="Center" />
+                            <Slider x:Name="OutputGain" Grid.Column="1" Minimum="-24" Maximum="24" StepFrequency="0.5" VerticalAlignment="Center" ValueChanged="Param_Changed" />
                         </Grid>
                     </Border>
 
                     <Grid Margin="0,12,0,0" ColumnDefinitions="*,Auto">
                         <TextBlock x:Name="StatusText" Text="Looking for voz…" VerticalAlignment="Center" Style="{StaticResource CardHint}" />
-                        <ToggleButton Grid.Column="1" Content="Bypass" />
+                        <ToggleButton x:Name="BypassButton" Grid.Column="1" Content="Bypass" Click="Param_Changed" />
                     </Grid>
                 </StackPanel>
             </ScrollViewer>

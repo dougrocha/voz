@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
 
@@ -15,6 +17,13 @@ public sealed partial class MainWindow : Window
     CoreLink? link;
     int retryTicks;
     double shownDb = MeterFloorDb, outDb = MeterFloorDb;
+
+    // The core's state as last shown. Params the window has no control for (EQ, timings, ...)
+    // are sent back unchanged.
+    LinkState state;
+    uint stateSeq = 1; // odd: never a valid sequence, so the first read always applies
+    bool applying;     // true while controls are being set from the core's state
+    readonly List<string> captureNames = [], playbackNames = [];
 
     public MainWindow()
     {
@@ -34,13 +43,16 @@ public sealed partial class MainWindow : Window
 
     void Step(double dt)
     {
-        if (link is { CoreAlive: false }) { link.Dispose(); link = null; }
+        if (link is { CoreAlive: false }) Disconnect();
         if (link is null && --retryTicks <= 0)
         {
             retryTicks = 30; // look for voz about once a second
             link = CoreLink.TryOpen(out string? error);
             StatusText.Text = link is not null ? "Connected to voz" : error ?? "voz isn't running";
+            SettingsScroll.IsEnabled = link is not null;
         }
+
+        if (link is not null && link.StateSeq != stateSeq) ApplyState(link.ReadState(out stateSeq));
 
         var m = link?.ReadMeters() ?? new MeterSnapshot(0, 0, 0, 0, -1, false);
 
@@ -52,13 +64,103 @@ public sealed partial class MainWindow : Window
         InBar.Height = Frac(shownDb) * h;
         OutBar.Height = Frac(outDb) * h;
         LevelText.Text = shownDb <= MeterFloorDb + 0.5 ? "-∞ dB" : $"{shownDb:0} dB";
-        VoicePill.Opacity = m.Vad >= 0.5f ? 1.0 : 0.25;
+        VoicePill.Opacity = m.Vad >= state.Params.GateVoiceThresh && m.Vad >= 0 ? 1.0 : 0.25;
         if (link is not null && m.NsSuspended) StatusText.Text = "Noise suppression paused: CPU overloaded";
     }
 
-    static double ToDb(float x) => x > 1e-6f ? 20 * Math.Log10(x) : MeterFloorDb;
+    void Disconnect()
+    {
+        link?.Dispose();
+        link = null;
+        stateSeq = 1;
+        retryTicks = 0;
+        SettingsScroll.IsEnabled = false;
+    }
 
-    void Thresholds_Changed(object sender, RangeBaseValueChangedEventArgs e) => PlaceThresholds();
+    // ---------------------------------------------------------------------------
+    // Core → window
+    // ---------------------------------------------------------------------------
+
+    void ApplyState(LinkState s)
+    {
+        state = s;
+        applying = true;
+        try
+        {
+            ref readonly Params p = ref s.Params;
+            NsToggle.IsOn = p.NsOn != 0;
+            NsStrength.Value = Math.Round(p.NsStrength * 100);
+            GateToggle.IsOn = p.GateOn != 0;
+            GateSlider.Value = p.GateThreshDb;
+            GateVoice.IsChecked = p.GateVoice != 0;
+            CompToggle.IsOn = p.CompOn != 0;
+            CompSlider.Value = p.CompThreshDb;
+            CompRatio.Value = p.CompRatio;
+            OutputGain.Value = p.OutputGainDb;
+            BypassButton.IsChecked = p.Bypass != 0;
+
+            string defaultMic = s.CaptureDefault >= 0 ? $"Default ({s.Capture[s.CaptureDefault]})" : "Default";
+            SetDevices(CaptureBox, captureNames, defaultMic, s.Capture, s.CaptureCount, s.CaptureSel);
+            SetDevices(PlaybackBox, playbackNames, "VB-Cable (auto)", s.Playback, s.PlaybackCount, s.PlaybackSel);
+
+            StatusText.Text = s.Status.ToString();
+            StatusText.Foreground = (Brush)Application.Current.Resources[
+                s.StatusKind == 2 ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush"];
+        }
+        finally { applying = false; }
+        PlaceThresholds();
+    }
+
+    // Rebuilds the items only when the list changed, so an open dropdown isn't disturbed.
+    static void SetDevices(ComboBox box, List<string> shown, string first, LinkNames names, uint count, int sel)
+    {
+        var fresh = new List<string>((int)count + 1) { first };
+        for (int i = 0; i < count; i++) fresh.Add(names[i].ToString());
+        if (!fresh.SequenceEqual(shown))
+        {
+            shown.Clear();
+            shown.AddRange(fresh);
+            box.ItemsSource = fresh.ToArray();
+        }
+        box.SelectedIndex = sel + 1;
+    }
+
+    // ---------------------------------------------------------------------------
+    // Window → core
+    // ---------------------------------------------------------------------------
+
+    void Param_Changed(object sender, object e)
+    {
+        PlaceThresholds();
+        if (applying || link is null) return;
+        Params p = state.Params;
+        p.NsOn = B(NsToggle.IsOn);
+        p.NsStrength = (float)(NsStrength.Value / 100);
+        p.GateOn = B(GateToggle.IsOn);
+        p.GateThreshDb = (float)GateSlider.Value;
+        p.GateVoice = B(GateVoice.IsChecked == true);
+        p.CompOn = B(CompToggle.IsOn);
+        p.CompThreshDb = (float)CompSlider.Value;
+        p.CompRatio = (float)CompRatio.Value;
+        p.OutputGainDb = (float)OutputGain.Value;
+        p.Bypass = B(BypassButton.IsChecked == true);
+        if (!link.SetParams(p)) StatusText.Text = "voz didn't respond";
+    }
+
+    void Capture_Changed(object sender, SelectionChangedEventArgs e) =>
+        DeviceChanged(CaptureBox, captureNames, name => link!.SetCapture(name));
+
+    void Playback_Changed(object sender, SelectionChangedEventArgs e) =>
+        DeviceChanged(PlaybackBox, playbackNames, name => link!.SetPlayback(name));
+
+    void DeviceChanged(ComboBox box, List<string> names, Func<string, bool> send)
+    {
+        if (applying || link is null || box.SelectedIndex < 0) return;
+        // Item 0 is "Default" / "auto": the core takes an empty name for that.
+        if (!send(box.SelectedIndex == 0 ? "" : names[box.SelectedIndex])) StatusText.Text = "voz didn't respond";
+    }
+
+    // ---------------------------------------------------------------------------
 
     void PlaceThresholds()
     {
@@ -66,8 +168,12 @@ public sealed partial class MainWindow : Window
         double h = MeterTrack.ActualHeight;
         GateLine.Margin = new Thickness(0, 0, 0, Frac(GateSlider.Value) * h);
         CompLine.Margin = new Thickness(0, 0, 0, Frac(CompSlider.Value) * h);
+        GateLine.Opacity = GateToggle.IsOn ? 1 : 0.25;
+        CompLine.Opacity = CompToggle.IsOn ? 1 : 0.25;
     }
 
+    static byte B(bool b) => b ? (byte)1 : (byte)0;
+    static double ToDb(float x) => x > 1e-6f ? 20 * Math.Log10(x) : MeterFloorDb;
     static double Frac(double db) => Math.Clamp((db - MeterFloorDb) / -MeterFloorDb, 0, 1);
 
     [System.Runtime.InteropServices.LibraryImport("user32.dll")]

@@ -37,6 +37,7 @@ main :: proc() {
 	shared.link_init(link, g_app.cfg.params, win.GetCurrentProcessId())
 	g_app.exchange = &link.exchange
 	g_app.meters   = &link.meters
+	g_app.link     = link
 	g_app.engine   = &g_engine
 	g_engine.ui_notify = notify_device_lost
 

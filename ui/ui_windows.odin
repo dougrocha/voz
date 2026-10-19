@@ -7,6 +7,7 @@ import win "core:sys/windows"
 
 import "../audio"
 import "../config"
+import "../dsp"
 import "../shared"
 
 // Win32 host for the custom-drawn panel: one window, one DIB we render into, BitBlt on paint.
@@ -89,6 +90,7 @@ App :: struct {
 	engine:    ^audio.Engine,
 	exchange:  ^shared.Param_Exchange,
 	meters:    ^shared.Meters,
+	link:      ^shared.Link,          // shared with voz-settings.exe; never nil
 	save_pending: bool,
 	retries_left: int,          // bounded device retry; 0 = timer off
 	status_buf:   [96]u8,
@@ -125,6 +127,7 @@ ui_init :: proc(app: ^App, show: bool) -> bool {
 	app.hwnd = win.CreateWindowExW(0, class_name, "voz", STYLE,
 		win.CW_USEDEFAULT, win.CW_USEDEFAULT, PANEL_W, PANEL_H, nil, nil, app.hinst, nil)
 	if app.hwnd == nil do return false
+	app.link.core_hwnd = u64(uintptr(app.hwnd)) // voz-settings can send commands from here on
 	app.dpi = win.GetDpiForWindow(app.hwnd)
 	app.ui = {c = &app.canvas, gc = &app.gc, f = &app.fonts, mx = -1, my = -1}
 	apply_dpi(app)
@@ -284,6 +287,10 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 		show_window(app, true)
 		return 0
 
+	case win.WM_COPYDATA: // a command from voz-settings.exe
+		cds := (^win.COPYDATASTRUCT)(uintptr(lp))
+		return link_command(app, shared.Link_Cmd(cds.dwData), ([^]u8)(cds.lpData)[:cds.cbData]) ? 1 : 0
+
 	case win.WM_HOTKEY:
 		action := int(wp) - 1
 		if action >= 0 && action < len(config.Hotkey_Action) do hotkey_action(app, config.Hotkey_Action(action))
@@ -376,6 +383,7 @@ render :: proc(app: ^App, meter_tick: bool) {
 		shared.exchange_publish(app.exchange, app.cfg.params)
 		tray_tip(app)
 		arm_save(app)
+		link_sync(app)
 	}
 	if res.capture >= 0 || res.playback >= 0 {
 		if res.capture >= 0 do config.name_set(&app.cfg.devices.capture, res.capture == 0 ? "" : m.capture[res.capture])
@@ -534,6 +542,13 @@ playback_target :: proc(app: ^App) -> ^audio.Device_Info {
 // so it's cheap to call from every trigger (startup, device change, loss, window shown).
 @(private)
 reconcile :: proc(app: ^App) -> bool {
+	ok := reconcile_open(app)
+	link_sync(app) // device lists and status may have changed
+	return ok
+}
+
+@(private)
+reconcile_open :: proc(app: ^App) -> bool {
 	audio.engine_enumerate(app.engine, &app.devices)
 	play := playback_target(app)
 	if play == nil {
@@ -561,6 +576,67 @@ reconcile :: proc(app: ^App) -> bool {
 		status(app, "Couldn't open the audio devices.", .Error)
 	}
 	return ok
+}
+
+// ---------------------------------------------------------------------------
+// Link: the state voz-settings.exe shows, and the commands it sends back
+// ---------------------------------------------------------------------------
+
+// Copies params, device lists and status into the shared block. Called after anything that
+// changes them; cheap enough not to bother tracking which part changed.
+@(private)
+link_sync :: proc(app: ^App) {
+	s := shared.link_write_begin(app.link)
+	defer shared.link_write_end(app.link)
+	s.params = app.cfg.params
+	d := &app.devices
+	s.capture_count  = u32(min(d.capture_count, shared.LINK_MAX_DEVICES))
+	s.playback_count = u32(min(d.playback_count, shared.LINK_MAX_DEVICES))
+	s.capture_sel, s.playback_sel, s.capture_default = -1, -1, -1
+	saved_cap  := config.name_string(&app.cfg.devices.capture)
+	saved_play := config.name_string(&app.cfg.devices.playback)
+	for &dev, i in d.capture[:s.capture_count] {
+		name := audio.device_name(&dev)
+		shared.link_name_set(&s.capture[i], name)
+		if len(saved_cap) > 0 && name == saved_cap do s.capture_sel = i32(i)
+		if dev.is_default do s.capture_default = i32(i)
+	}
+	for &dev, i in d.playback[:s.playback_count] {
+		name := audio.device_name(&dev)
+		shared.link_name_set(&s.playback[i], name)
+		if len(saved_play) > 0 && name == saved_play do s.playback_sel = i32(i)
+	}
+	s.status_kind = u32(app.status_kind)
+	shared.link_name_set(&s.status, string(app.status_buf[:app.status_len]))
+}
+
+// Applies a command exactly as the panel would. Payloads come from another process: sizes are
+// checked and params are sanitized like a hand-edited config file.
+@(private)
+link_command :: proc(app: ^App, cmd: shared.Link_Cmd, payload: []u8) -> bool {
+	switch cmd {
+	case .Set_Params:
+		if len(payload) != size_of(dsp.Params) do return false
+		c := app.cfg
+		c.params = (^dsp.Params)(raw_data(payload))^
+		config.config_sanitize(&c)
+		app.cfg.params = c.params
+		shared.exchange_publish(app.exchange, app.cfg.params)
+		tray_tip(app)
+		arm_save(app)
+		link_sync(app)
+		render(app, false)
+	case .Set_Capture, .Set_Playback:
+		if len(payload) != size_of(shared.Link_Name) do return false
+		name := shared.link_name_string((^shared.Link_Name)(raw_data(payload)))
+		config.name_set(cmd == .Set_Capture ? &app.cfg.devices.capture : &app.cfg.devices.playback, name)
+		if !reconcile(app) do retry_arm(app) // syncs the link
+		arm_save(app)
+		render(app, false)
+	case .None:
+		return false
+	}
+	return true
 }
 
 // Bounded retry: RETRY_MAX ticks, then idle until a device change or the window opens.
@@ -650,6 +726,7 @@ set_bypass :: proc(app: ^App, on: bool) {
 	tray_tip(app)
 	shared.exchange_publish(app.exchange, app.cfg.params)
 	arm_save(app)
+	link_sync(app)
 	render(app, false)
 }
 
