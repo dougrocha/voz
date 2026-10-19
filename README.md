@@ -32,8 +32,8 @@ dotnet build settings -p:Platform=x64 (builds voz-settings\ next to voz.exe; aga
 odin run . -out:voz.exe -o:speed -subsystem:windows -resource:ui/resources.rc
 ```
 
-`odin run` builds `voz.exe` and starts it, which opens the settings window. Use `odin build` with the same
-flags to build without running.
+`odin run` builds `voz.exe` and starts it, which opens the settings window. It deletes `voz.exe` when voz exits;
+add `-keep-executable` to keep it, or use `odin build` with the same flags to build without running.
 
 Noise suppression is [RNNoise](https://gitlab.xiph.org/xiph/rnnoise) 0.2 (BSD-3), built for AVX2 (Haswell / Zen
 and newer). On older CPUs voz runs without it.
