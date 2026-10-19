@@ -7,6 +7,6 @@ tests/tests
 vendor/rnnoise/*.lib
 vendor/rnnoise/*.a
 vendor/rnnoise/*.obj
-settings/bin/
-settings/obj/
-voz-settings/
+winui/bin/
+winui/obj/
+voz-ui/

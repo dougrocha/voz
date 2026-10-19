@@ -1,12 +1,11 @@
 using System;
-using System.Collections.Generic;
-using System.Linq;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
 
-namespace VozSettings;
+namespace VozUi;
 
 public sealed partial class MainWindow : Window
 {
@@ -22,8 +21,9 @@ public sealed partial class MainWindow : Window
     // are sent back unchanged.
     LinkState state;
     uint stateSeq = 1; // odd: never a valid sequence, so the first read always applies
-    bool applying;     // true while controls are being set from the core's state
-    readonly List<string> captureNames = [], playbackNames = [];
+    bool applying;      // true while controls are being set from the core's state
+    bool devicesShown;  // the device lists have been filled since connecting
+    bool paramsDirty;   // a control changed; sent on the next tick, so a drag costs one send per frame
 
     public MainWindow()
     {
@@ -38,7 +38,13 @@ public sealed partial class MainWindow : Window
         MeterTrack.SizeChanged += (_, _) => PlaceThresholds();
         tick.Tick += (_, _) => Step(tick.Interval.TotalSeconds);
         tick.Start();
-        Closed += (_, _) => { tick.Stop(); link?.NotifyClosed(); link?.Dispose(); };
+        Closed += (_, _) =>
+        {
+            tick.Stop();
+            if (paramsDirty) SendParams();
+            link?.NotifyClosed();
+            link?.Dispose();
+        };
     }
 
     void Step(double dt)
@@ -49,10 +55,20 @@ public sealed partial class MainWindow : Window
             retryTicks = 30; // look for voz about once a second
             link = CoreLink.TryOpen(out string? error);
             StatusText.Text = link is not null ? "Connected to voz" : error ?? "voz isn't running";
-            SettingsScroll.IsEnabled = link is not null;
+            ControlsScroll.IsEnabled = link is not null;
         }
 
-        if (link is not null && link.StateSeq != stateSeq) ApplyState(link.ReadState(out stateSeq));
+        if (link is not null)
+        {
+            if (paramsDirty) SendParams(); // before reading, so the state read back includes it
+            if (link.StateSeq != stateSeq)
+            {
+                link.ReadState(out LinkState next, out stateSeq);
+                bool devices = !devicesShown || !SameDevices(in state, in next);
+                state = next;
+                ApplyState(devices);
+            }
+        }
 
         var m = link?.ReadMeters() ?? new MeterSnapshot(0, 0, 0, 0, -1, false);
 
@@ -73,17 +89,18 @@ public sealed partial class MainWindow : Window
         link?.Dispose();
         link = null;
         stateSeq = 1;
+        devicesShown = paramsDirty = false;
         retryTicks = 0;
-        SettingsScroll.IsEnabled = false;
+        ControlsScroll.IsEnabled = false;
     }
 
     // ---------------------------------------------------------------------------
     // Core → window
     // ---------------------------------------------------------------------------
 
-    void ApplyState(LinkState s)
+    void ApplyState(bool devices)
     {
-        state = s;
+        ref readonly LinkState s = ref state;
         applying = true;
         try
         {
@@ -99,9 +116,15 @@ public sealed partial class MainWindow : Window
             OutputGain.Value = p.OutputGainDb;
             BypassButton.IsChecked = p.Bypass != 0;
 
-            string defaultMic = s.CaptureDefault >= 0 ? $"Default ({s.Capture[s.CaptureDefault]})" : "Default";
-            SetDevices(CaptureBox, captureNames, defaultMic, s.Capture, s.CaptureCount, s.CaptureSel);
-            SetDevices(PlaybackBox, playbackNames, "VB-Cable (auto)", s.Playback, s.PlaybackCount, s.PlaybackSel);
+            if (devices)
+            {
+                string defaultMic = s.CaptureDefault >= 0 ? $"Default ({s.Capture[s.CaptureDefault]})" : "Default";
+                CaptureBox.ItemsSource = Names(defaultMic, in s.Capture, s.CaptureCount);
+                PlaybackBox.ItemsSource = Names("VB-Cable (auto)", in s.Playback, s.PlaybackCount);
+                devicesShown = true;
+            }
+            CaptureBox.SelectedIndex = s.CaptureSel + 1;
+            PlaybackBox.SelectedIndex = s.PlaybackSel + 1;
 
             StatusText.Text = s.Status.ToString();
             StatusText.Foreground = (Brush)Application.Current.Resources[
@@ -111,19 +134,21 @@ public sealed partial class MainWindow : Window
         PlaceThresholds();
     }
 
-    // Rebuilds the items only when the list changed, so an open dropdown isn't disturbed.
-    static void SetDevices(ComboBox box, List<string> shown, string first, LinkNames names, uint count, int sel)
+    static string[] Names(string first, in LinkNames names, uint count)
     {
-        var fresh = new List<string>((int)count + 1) { first };
-        for (int i = 0; i < count; i++) fresh.Add(names[i].ToString());
-        if (!fresh.SequenceEqual(shown))
-        {
-            shown.Clear();
-            shown.AddRange(fresh);
-            box.ItemsSource = fresh.ToArray();
-        }
-        box.SelectedIndex = sel + 1;
+        var items = new string[count + 1];
+        items[0] = first;
+        for (int i = 0; i < count; i++) items[i + 1] = names[i].ToString();
+        return items;
     }
+
+    // Compares the raw names, so a params-only change neither decodes them nor rebuilds the
+    // lists (which would also close an open dropdown).
+    static bool SameDevices(in LinkState a, in LinkState b) =>
+        a.CaptureCount == b.CaptureCount && a.PlaybackCount == b.PlaybackCount && a.CaptureDefault == b.CaptureDefault &&
+        Bytes(in a.Capture).SequenceEqual(Bytes(in b.Capture)) && Bytes(in a.Playback).SequenceEqual(Bytes(in b.Playback));
+
+    static ReadOnlySpan<byte> Bytes(in LinkNames n) => MemoryMarshal.AsBytes(new ReadOnlySpan<LinkNames>(in n));
 
     // ---------------------------------------------------------------------------
     // Window → core
@@ -132,7 +157,13 @@ public sealed partial class MainWindow : Window
     void Param_Changed(object sender, object e)
     {
         PlaceThresholds();
-        if (applying || link is null) return;
+        if (!applying && link is not null) paramsDirty = true;
+    }
+
+    void SendParams()
+    {
+        paramsDirty = false;
+        if (link is null) return;
         Params p = state.Params;
         p.NsOn = B(NsToggle.IsOn);
         p.NsStrength = (float)(NsStrength.Value / 100);
@@ -148,16 +179,17 @@ public sealed partial class MainWindow : Window
     }
 
     void Capture_Changed(object sender, SelectionChangedEventArgs e) =>
-        DeviceChanged(CaptureBox, captureNames, name => link!.SetCapture(name));
+        DeviceChanged(CaptureBox, name => link!.SetCapture(name));
 
     void Playback_Changed(object sender, SelectionChangedEventArgs e) =>
-        DeviceChanged(PlaybackBox, playbackNames, name => link!.SetPlayback(name));
+        DeviceChanged(PlaybackBox, name => link!.SetPlayback(name));
 
-    void DeviceChanged(ComboBox box, List<string> names, Func<string, bool> send)
+    void DeviceChanged(ComboBox box, Func<string, bool> send)
     {
         if (applying || link is null || box.SelectedIndex < 0) return;
         // Item 0 is "Default" / "auto": the core takes an empty name for that.
-        if (!send(box.SelectedIndex == 0 ? "" : names[box.SelectedIndex])) StatusText.Text = "voz didn't respond";
+        string name = box.SelectedIndex == 0 ? "" : ((string[])box.ItemsSource)[box.SelectedIndex];
+        if (!send(name)) StatusText.Text = "voz didn't respond";
     }
 
     // ---------------------------------------------------------------------------
@@ -176,6 +208,6 @@ public sealed partial class MainWindow : Window
     static double ToDb(float x) => x > 1e-6f ? 20 * Math.Log10(x) : MeterFloorDb;
     static double Frac(double db) => Math.Clamp((db - MeterFloorDb) / -MeterFloorDb, 0, 1);
 
-    [System.Runtime.InteropServices.LibraryImport("user32.dll")]
+    [LibraryImport("user32.dll")]
     private static partial uint GetDpiForWindow(nint hwnd);
 }

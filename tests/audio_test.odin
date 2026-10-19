@@ -13,3 +13,11 @@ cable_output_filter :: proc(t: ^testing.T) {
 	testing.expect(t, !audio.is_cable_output("CABLE"))
 	testing.expect(t, !audio.is_cable_output(""))
 }
+
+@(test)
+cable_input_match :: proc(t: ^testing.T) {
+	testing.expect(t, audio.is_cable_input("CABLE Input (VB-Audio Virtual Cable)"))
+	testing.expect(t, audio.is_cable_input("CABLE-B Input (VB-Audio Cable B)"))
+	testing.expect(t, !audio.is_cable_input("CABLE Output (VB-Audio Virtual Cable)"))
+	testing.expect(t, !audio.is_cable_input("Speakers (Realtek Audio)"))
+}

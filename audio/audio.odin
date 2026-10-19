@@ -1,6 +1,7 @@
 package audio
 
 import "base:intrinsics"
+import "core:strings"
 import "core:sys/info"
 import "core:time"
 import ma "vendor:miniaudio"
@@ -211,11 +212,14 @@ enum_callback :: proc "c" (ctx: ^ma.context_type, kind: ma.device_type, info: ^m
 	return true // keep enumerating
 }
 
-// VB-Cable's capture side: "CABLE Output (VB-Audio Virtual Cable)", "CABLE-A Output (...)", ...
-is_cable_output :: proc "contextless" (name: string) -> bool {
-	if len(name) < 5 || name[:5] != "CABLE" do return false
-	for i in 5 ..< len(name) - 6 + 1 do if name[i:][:6] == "Output" do return true
-	return false
+// VB-Cable endpoints: "CABLE Input (VB-Audio Virtual Cable)", "CABLE-A Output (VB-Audio Cable A)", ...
+// Input is the playback side voz writes to; Output is the capture side apps record.
+is_cable_input  :: proc "contextless" (name: string) -> bool { return is_cable(name, "Input") }
+is_cable_output :: proc "contextless" (name: string) -> bool { return is_cable(name, "Output") }
+
+@(private)
+is_cable :: proc "contextless" (name, side: string) -> bool {
+	return len(name) >= 5 && name[:5] == "CABLE" && strings.index(name[5:], side) >= 0
 }
 
 device_name :: proc "contextless" (d: ^Device_Info) -> string {

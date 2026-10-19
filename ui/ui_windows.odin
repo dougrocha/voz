@@ -10,14 +10,14 @@ import "../dsp"
 import "../shared"
 
 // Windows shell for the core: a tray icon and one hidden window that receives tray, device,
-// hotkey and voz-settings messages. The settings UI is voz-settings.exe (WinUI), launched on
-// demand; it lives next to voz.exe as voz-settings\voz-settings.exe. The UI thread blocks in
+// hotkey and voz-ui messages. The UI is voz-ui.exe (WinUI), launched on
+// demand; it lives next to voz.exe as voz-ui\voz-ui.exe. The UI thread blocks in
 // GetMessageW. Timers: save debounce, device-change debounce, bounded device retry. In the
 // tray: no wakeups.
 
 WM_APP_TRAY        :: win.WM_APP + 1
 WM_APP_DEVICE_LOST :: win.WM_APP + 2
-WM_APP_SHOW        :: win.WM_APP + 3 // a second instance asks us to open the settings
+WM_APP_SHOW        :: win.WM_APP + 3 // a second instance asks us to open the UI
 
 @(private) TIMER_SAVE      :: 2
 @(private) TIMER_RETRY     :: 3
@@ -26,16 +26,16 @@ WM_APP_SHOW        :: win.WM_APP + 3 // a second instance asks us to open the se
 @(private) SAVE_MS      :: 1000 // debounce after the last edit
 @(private) DEVCHANGE_MS :: 500  // WM_DEVICECHANGE arrives in bursts
 @(private) RETRY_MS     :: 2000 // device missing: try to reopen
-@(private) RETRY_MAX    :: 30   // then wait for a device change or the settings opening
+@(private) RETRY_MAX    :: 30   // then wait for a device change or the UI opening
 
 @(private) TRAY_ID :: 1
 @(private) ICON_ID :: 1 // resources.rc
 
-@(private) MENU_SETTINGS :: 1
-@(private) MENU_BYPASS   :: 2
-@(private) MENU_QUIT     :: 3
+@(private) MENU_OPEN   :: 1
+@(private) MENU_BYPASS :: 2
+@(private) MENU_QUIT   :: 3
 
-@(private) SETTINGS_REL :: `voz-settings\voz-settings.exe` // relative to voz.exe's folder
+@(private) UI_REL :: `voz-ui\voz-ui.exe` // relative to voz.exe's folder
 
 // Missing from core:sys/windows.
 @(private) NOTIFYICON_VERSION_4 :: 4
@@ -57,35 +57,34 @@ App :: struct {
 	open_capture:   config.Name, // what the engine has open right now
 	open_playback:  config.Name,
 	engine:    ^audio.Engine,
-	exchange:  ^shared.Param_Exchange,
-	link:      ^shared.Link,     // shared with voz-settings.exe; never nil
+	link:      ^shared.Link,     // shared with voz-ui.exe; never nil
 	save_pending: bool,
 	retries_left: int,           // bounded device retry; 0 = timer off
 	status_buf:   [96]u8,
 	status_len:   int,
 	status_kind:  Status_Kind,
 
-	settings_path: [win.MAX_PATH]u16, // NUL-terminated; empty if voz.exe's path didn't fit
-	settings_proc: win.HANDLE,        // the voz-settings we launched; nil when none
+	ui_path:   [win.MAX_PATH]u16,     // voz-ui.exe, NUL-terminated; empty if voz.exe's path didn't fit
+	ui_proc:   win.HANDLE,            // the voz-ui we launched; nil when none
 	ctx:       runtime.Context,       // context for wnd_proc (main may install a panic allocator)
 }
 
 @(private) g_app: ^App // the one window; wnd_proc has no other way in
 
 // Registers the class, creates the hidden window + tray icon, opens the audio devices.
-// show: open the settings window once everything is up.
+// show: open the UI window once everything is up.
 ui_init :: proc(app: ^App, show: bool) -> bool {
 	g_app = app
 	app.ctx = context
 	app.hinst = win.HINSTANCE(win.GetModuleHandleW(nil))
-	settings_path_init(app)
+	ui_path_init(app)
 
 	class_name: win.wstring = "voz"
 	wc := win.WNDCLASSEXW{
 		cbSize        = size_of(win.WNDCLASSEXW),
 		lpfnWndProc   = wnd_proc,
 		hInstance     = app.hinst,
-		hIconSm       = load_icon(app, win.SM_CXSMICON),
+		hIconSm       = load_icon(app),
 		lpszClassName = class_name,
 	}
 	if win.RegisterClassExW(&wc) == 0 do return false
@@ -93,7 +92,7 @@ ui_init :: proc(app: ^App, show: bool) -> bool {
 	// A hidden top-level window (not message-only): those don't get WM_DEVICECHANGE broadcasts.
 	app.hwnd = win.CreateWindowExW(0, class_name, "voz", win.WS_OVERLAPPED, 0, 0, 0, 0, nil, nil, app.hinst, nil)
 	if app.hwnd == nil do return false
-	app.link.core_hwnd = u64(uintptr(app.hwnd)) // voz-settings can send commands from here on
+	app.link.core_hwnd = u64(uintptr(app.hwnd)) // voz-ui can send commands from here on
 
 	app.taskbar_created = win.RegisterWindowMessageW("TaskbarCreated")
 	tray_add(app, wc.hIconSm)
@@ -101,7 +100,7 @@ ui_init :: proc(app: ^App, show: bool) -> bool {
 
 	if !reconcile(app) do retry_arm(app)
 
-	if show do settings_open(app)
+	if show do ui_open(app)
 	return true
 }
 
@@ -151,7 +150,7 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 
 	case WM_APP_TRAY:
 		switch u32(win.LOWORD(lp)) {
-		case win.NIN_SELECT, NIN_KEYSELECT: settings_open(app)
+		case win.NIN_SELECT, NIN_KEYSELECT: ui_open(app)
 		case win.WM_CONTEXTMENU:            tray_menu(app, i32(i16(win.LOWORD(wp))), i32(i16(win.HIWORD(wp))))
 		}
 		return 0
@@ -169,10 +168,10 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 		return 1
 
 	case WM_APP_SHOW:
-		settings_open(app)
+		ui_open(app)
 		return 0
 
-	case win.WM_COPYDATA: // a command from voz-settings.exe
+	case win.WM_COPYDATA: // a command from voz-ui.exe
 		cds := (^win.COPYDATASTRUCT)(uintptr(lp))
 		return link_command(app, shared.Link_Cmd(cds.dwData), ([^]u8)(cds.lpData)[:cds.cbData]) ? 1 : 0
 
@@ -187,7 +186,7 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 
 	case win.WM_DESTROY:
 		win.Shell_NotifyIconW(win.NIM_DELETE, &app.tray) // while the hwnd still identifies it
-		settings_close(app) // its window would only say "voz isn't running"
+		ui_close(app) // its window would only say "voz isn't running"
 		win.PostQuitMessage(0)
 		return 0
 
@@ -202,59 +201,59 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 }
 
 // ---------------------------------------------------------------------------
-// voz-settings.exe
+// voz-ui.exe
 // ---------------------------------------------------------------------------
 
 @(private)
-settings_path_init :: proc(app: ^App) {
-	p := app.settings_path[:]
+ui_path_init :: proc(app: ^App) {
+	p := app.ui_path[:]
 	n := int(win.GetModuleFileNameW(nil, &p[0], u32(len(p))))
 	if n == 0 || n >= len(p) { p[0] = 0; return }
 	for n > 0 && p[n - 1] != '\\' do n -= 1 // keep the trailing backslash
-	rel := SETTINGS_REL
-	if n + len(rel) >= len(p) { p[0] = 0; return }
-	for c, i in transmute([]u8)rel do p[n + i] = u16(c) // ASCII
-	p[n + len(rel)] = 0
+	if n + len(UI_REL) >= len(p) { p[0] = 0; return }
+	p[n + utf16.encode_string(p[n:len(p) - 1], UI_REL)] = 0
 }
 
-// Launches voz-settings, or brings its window forward if it's already running.
+// Launches voz-ui, or brings its window forward if it's already running.
 @(private)
-settings_open :: proc(app: ^App) {
-	// The settings window opening is when an unnoticed dead device gets picked up.
+ui_open :: proc(app: ^App) {
+	// The UI window opening is when an unnoticed dead device gets picked up.
 	if !audio.engine_running(app.engine) && !reconcile(app) do retry_arm(app)
 
-	if hwnd := settings_window(app); hwnd != nil {
+	if hwnd := ui_window(app); hwnd != nil {
 		win.ShowWindow(hwnd, win.SW_RESTORE)
 		win.SetForegroundWindow(hwnd) // allowed: we're handling the user's click
 		return
 	}
-	if app.settings_proc != nil && win.WaitForSingleObject(app.settings_proc, 0) == win.WAIT_TIMEOUT do return // still starting
-
-	if app.settings_proc != nil { win.CloseHandle(app.settings_proc); app.settings_proc = nil }
+	if app.ui_proc != nil {
+		if win.WaitForSingleObject(app.ui_proc, 0) == win.WAIT_TIMEOUT do return // running, no window yet
+		win.CloseHandle(app.ui_proc)
+		app.ui_proc = nil
+	}
 	si := win.STARTUPINFOW{cb = size_of(win.STARTUPINFOW)}
 	pi: win.PROCESS_INFORMATION
-	path := win.wstring(&app.settings_path[0])
-	if app.settings_path[0] == 0 || !win.CreateProcessW(path, nil, nil, nil, false, 0, nil, nil, &si, &pi) {
-		win.MessageBoxW(nil, "Couldn't start voz-settings.exe. It should be in the voz-settings folder next to voz.exe.",
+	path := win.wstring(&app.ui_path[0])
+	if app.ui_path[0] == 0 || !win.CreateProcessW(path, nil, nil, nil, false, 0, nil, nil, &si, &pi) {
+		win.MessageBoxW(nil, "Couldn't start voz-ui.exe. It should be in the voz-ui folder next to voz.exe.",
 			"voz", win.MB_ICONERROR)
 		return
 	}
 	win.CloseHandle(pi.hThread)
-	app.settings_proc = pi.hProcess
+	app.ui_proc = pi.hProcess
 }
 
-// Closes the voz-settings we launched, if its window is up.
+// Closes the voz-ui we launched, if its window is up.
 @(private)
-settings_close :: proc(app: ^App) {
-	if hwnd := settings_window(app); hwnd != nil do win.PostMessageW(hwnd, win.WM_CLOSE, 0, 0)
+ui_close :: proc(app: ^App) {
+	if hwnd := ui_window(app); hwnd != nil do win.PostMessageW(hwnd, win.WM_CLOSE, 0, 0)
 }
 
-// The visible top-level window of the voz-settings we launched; nil if none.
+// The visible top-level window of the voz-ui we launched; nil if none.
 @(private)
-settings_window :: proc(app: ^App) -> win.HWND {
-	if app.settings_proc == nil || win.WaitForSingleObject(app.settings_proc, 0) != win.WAIT_TIMEOUT do return nil
+ui_window :: proc(app: ^App) -> win.HWND {
+	if app.ui_proc == nil || win.WaitForSingleObject(app.ui_proc, 0) != win.WAIT_TIMEOUT do return nil
 	Find :: struct { pid: u32, hwnd: win.HWND }
-	f := Find{pid = win.GetProcessId(app.settings_proc)}
+	f := Find{pid = win.GetProcessId(app.ui_proc)}
 	win.EnumWindows(proc "system" (hwnd: win.HWND, lp: win.LPARAM) -> win.BOOL {
 		f := (^Find)(uintptr(lp))
 		pid: u32
@@ -289,24 +288,15 @@ playback_target :: proc(app: ^App) -> ^audio.Device_Info {
 	d := &app.devices
 	devs := d.playback[:d.playback_count]
 	if name := config.name_string(&app.cfg.devices.playback); len(name) > 0 do return audio.device_find(devs, name)
-	for &dev in devs {
-		name := audio.device_name(&dev)
-		if len(name) >= 11 && name[:11] == "CABLE Input" do return &dev
-	}
+	for &dev in devs do if audio.is_cable_input(audio.device_name(&dev)) do return &dev
 	return nil
 }
 
 // Make the open devices match the wanted ones. Restarts only on a mismatch or a dead device,
-// so it's cheap to call from every trigger (startup, device change, loss, settings opening).
+// so it's cheap to call from every trigger (startup, device change, loss, the UI opening).
 @(private)
 reconcile :: proc(app: ^App) -> bool {
-	ok := reconcile_open(app)
-	link_sync(app) // device lists and status may have changed
-	return ok
-}
-
-@(private)
-reconcile_open :: proc(app: ^App) -> bool {
+	defer link_sync(app) // device lists and status may have changed
 	audio.engine_enumerate(app.engine, &app.devices)
 	play := playback_target(app)
 	if play == nil {
@@ -343,7 +333,7 @@ reconcile_open :: proc(app: ^App) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Link: the state voz-settings.exe shows, and the commands it sends back
+// Link: the state voz-ui.exe shows, and the commands it sends back
 // ---------------------------------------------------------------------------
 
 // Copies params, device lists and status into the shared block. Called after anything that
@@ -374,7 +364,7 @@ link_sync :: proc(app: ^App) {
 	shared.link_name_set(&s.status, string(app.status_buf[:app.status_len]))
 }
 
-// Applies a command from voz-settings. Payloads come from another process: sizes are checked
+// Applies a command from voz-ui. Payloads come from another process: sizes are checked
 // and params are sanitized like a hand-edited config file.
 @(private)
 link_command :: proc(app: ^App, cmd: shared.Link_Cmd, payload: []u8) -> bool {
@@ -391,25 +381,26 @@ link_command :: proc(app: ^App, cmd: shared.Link_Cmd, payload: []u8) -> bool {
 		config.name_set(cmd == .Set_Capture ? &app.cfg.devices.capture : &app.cfg.devices.playback, name)
 		if !reconcile(app) do retry_arm(app) // syncs the link
 		arm_save(app)
-	case .Settings_Closed:
-		if app.cfg.close_quits do win.DestroyWindow(app.hwnd) // closing the settings quits voz
+	case .UI_Closed:
+		if app.cfg.close_quits do win.DestroyWindow(app.hwnd) // closing the UI quits voz
 	case .None:
 		return false
 	}
 	return true
 }
 
-// Applies new params: the audio thread, the tray tooltip, the config file and voz-settings.
+// Applies new params: the audio thread, the tray tooltip, the config file and voz-ui.
 @(private)
 params_changed :: proc(app: ^App, p: dsp.Params) {
+	bypass_changed := p.bypass != app.cfg.params.bypass
 	app.cfg.params = p
-	shared.exchange_publish(app.exchange, app.cfg.params)
-	tray_tip(app)
+	shared.exchange_publish(&app.link.exchange, app.cfg.params)
+	if bypass_changed do tray_tip(app) // the tooltip only shows bypass; skip the Explorer call otherwise
 	arm_save(app)
 	link_sync(app)
 }
 
-// Bounded retry: RETRY_MAX ticks, then idle until a device change or the settings opening.
+// Bounded retry: RETRY_MAX ticks, then idle until a device change or the UI opening.
 @(private)
 retry_arm :: proc(app: ^App) {
 	app.retries_left = RETRY_MAX
@@ -439,8 +430,8 @@ save_now :: proc(app: ^App) {
 // ---------------------------------------------------------------------------
 
 @(private)
-load_icon :: proc(app: ^App, metric: i32) -> win.HICON {
-	sz := win.GetSystemMetricsForDpi(metric, win.GetDpiForSystem())
+load_icon :: proc(app: ^App) -> win.HICON {
+	sz := win.GetSystemMetricsForDpi(win.SM_CXSMICON, win.GetDpiForSystem())
 	icon := win.HICON(win.LoadImageW(app.hinst, cast(win.wstring)win.MAKEINTRESOURCEW(ICON_ID), win.IMAGE_ICON, sz, sz, 0))
 	if icon == nil do icon = win.LoadIconW(nil, cast(win.wstring)win.MAKEINTRESOURCEW(IDI_APPLICATION))
 	return icon
@@ -473,7 +464,7 @@ tray_tip :: proc(app: ^App) {
 tray_menu :: proc(app: ^App, x, y: i32) {
 	m := win.CreatePopupMenu()
 	defer win.DestroyMenu(m)
-	win.AppendMenuW(m, win.MF_STRING, MENU_SETTINGS, "Settings")
+	win.AppendMenuW(m, win.MF_STRING, MENU_OPEN, "Open voz")
 	win.AppendMenuW(m, win.MF_STRING | (app.cfg.params.bypass ? win.MF_CHECKED : 0), MENU_BYPASS, "Bypass")
 	win.AppendMenuW(m, win.MF_SEPARATOR, 0, nil)
 	win.AppendMenuW(m, win.MF_STRING, MENU_QUIT, "Quit")
@@ -483,9 +474,9 @@ tray_menu :: proc(app: ^App, x, y: i32) {
 	win.PostMessageW(app.hwnd, win.WM_NULL, 0, 0)
 
 	switch cmd {
-	case MENU_SETTINGS: settings_open(app)
-	case MENU_BYPASS:   set_bypass(app, !app.cfg.params.bypass)
-	case MENU_QUIT:     win.DestroyWindow(app.hwnd)
+	case MENU_OPEN:   ui_open(app)
+	case MENU_BYPASS: set_bypass(app, !app.cfg.params.bypass)
+	case MENU_QUIT:   win.DestroyWindow(app.hwnd)
 	}
 }
 

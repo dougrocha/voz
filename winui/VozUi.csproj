@@ -1,11 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- voz settings: WinUI 3 frontend (POC). Unpackaged, self-contained, NativeAOT on publish. -->
+  <!-- voz UI: WinUI 3 frontend. Unpackaged, self-contained, NativeAOT on publish. -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
-    <RootNamespace>VozSettings</RootNamespace>
-    <AssemblyName>voz-settings</AssemblyName>
+    <RootNamespace>VozUi</RootNamespace>
+    <AssemblyName>voz-ui</AssemblyName>
     <Platforms>x64</Platforms>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <UseWinUI>true</UseWinUI>
@@ -16,8 +16,8 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <!-- Build next to voz.exe, the same layout as a release: voz.exe + voz-settings\voz-settings.exe. -->
-    <OutDir>$(MSBuildProjectDirectory)\..\voz-settings\</OutDir>
+    <!-- Build next to voz.exe, the same layout as a release: voz.exe + voz-ui\voz-ui.exe. -->
+    <OutDir>$(MSBuildProjectDirectory)\..\voz-ui\</OutDir>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
   </PropertyGroup>

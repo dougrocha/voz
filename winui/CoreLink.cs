@@ -1,12 +1,12 @@
 using System;
-using System.Diagnostics;
 using System.IO.MemoryMappedFiles;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Unicode;
 using System.Threading;
 
-namespace VozSettings;
+namespace VozUi;
 
 // ---------------------------------------------------------------------------
 // Mirrors of the core's structs (shared/link.odin, dsp/params.odin), field for field.
@@ -57,9 +57,9 @@ public struct LinkName
     public static LinkName From(string s)
     {
         var n = new LinkName();
-        byte[] utf8 = Encoding.UTF8.GetBytes(s);
-        n.Len = (uint)Math.Min(utf8.Length, 256); // names come from the core, so they fit
-        utf8.AsSpan(0, (int)n.Len).CopyTo(n.Text);
+        // Straight into the inline buffer; stops at a character boundary if it doesn't fit.
+        Utf8.FromUtf16(s, n.Text, out _, out int written);
+        n.Len = (uint)written;
         return n;
     }
 }
@@ -89,28 +89,26 @@ public readonly record struct MeterSnapshot(
 public sealed unsafe partial class CoreLink : IDisposable
 {
     const string Name = @"Local\voz.link";
-    const uint Magic = 0x6B6E_6C76, Version = 2;
+    const uint Magic = 0x6B6E_6C76, Version = 3;
     const uint MetersSize = 7 * sizeof(uint);
 
     // Header field offsets (u32 unless noted), as in shared.Link.
-    const int OffMagic = 0, OffVersion = 4, OffMetersOffset = 12, OffMetersSize = 16, OffParamsSize = 24,
-        OffCorePid = 28, OffStateOffset = 32, OffStateSize = 36, OffCoreHwnd = 40 /* u64 */, OffSeq = 48;
+    const int OffMagic = 0, OffVersion = 4, OffSize = 8, OffMetersOffset = 12, OffMetersSize = 16, OffParamsSize = 20,
+        OffStateOffset = 24, OffStateSize = 28, OffCoreHwnd = 32 /* u64 */, OffSeq = 40;
 
-    enum Cmd : uint { SetParams = 1, SetCapture = 2, SetPlayback = 3, SettingsClosed = 4 }
+    enum Cmd : uint { SetParams = 1, SetCapture = 2, SetPlayback = 3, UiClosed = 4 }
 
     readonly MemoryMappedFile file;
     readonly MemoryMappedViewAccessor view;
     readonly byte* basePtr;
     readonly uint* meters;
     readonly LinkState* state;
-    readonly Process? core;
 
-    CoreLink(MemoryMappedFile file, MemoryMappedViewAccessor view, byte* basePtr, Process? core)
+    CoreLink(MemoryMappedFile file, MemoryMappedViewAccessor view, byte* basePtr)
     {
         this.file = file;
         this.view = view;
         this.basePtr = basePtr;
-        this.core = core;
         meters = (uint*)(basePtr + *(uint*)(basePtr + OffMetersOffset));
         state = (LinkState*)(basePtr + *(uint*)(basePtr + OffStateOffset));
     }
@@ -130,37 +128,39 @@ public sealed unsafe partial class CoreLink : IDisposable
 
         uint U(int off) => *(uint*)(p + off);
         bool ok = Volatile.Read(ref *(uint*)(p + OffMagic)) == Magic && U(OffVersion) == Version &&
-            U(OffMetersSize) == MetersSize && U(OffParamsSize) == sizeof(Params) && U(OffStateSize) == sizeof(LinkState);
+            U(OffMetersSize) == MetersSize && U(OffParamsSize) == sizeof(Params) && U(OffStateSize) == sizeof(LinkState) &&
+            view.Capacity >= U(OffSize);
         if (!ok)
         {
-            error = "voz and voz-settings are different versions";
+            error = "voz and voz-ui are different versions";
             view.SafeMemoryMappedViewHandle.ReleasePointer();
             view.Dispose();
             file.Dispose();
             return null;
         }
 
-        Process? core = null;
-        try { core = Process.GetProcessById((int)U(OffCorePid)); } catch (ArgumentException) { }
-        return new CoreLink(file, view, p, core);
+        return new CoreLink(file, view, p);
     }
 
-    public bool CoreAlive => core is { HasExited: false };
+    nint CoreHwnd => (nint)Volatile.Read(ref *(ulong*)(basePtr + OffCoreHwnd));
+
+    // The core's window exists until it quits; 0 only in the moment before it's created.
+    public bool CoreAlive => CoreHwnd is var h && (h == 0 || IsWindow(h));
 
     // Sequence number of the core's state; changes whenever the core rewrites it.
     public uint StateSeq => Volatile.Read(ref *(uint*)(basePtr + OffSeq));
 
     // A consistent copy of the core's state (retries while the core is mid-write).
-    public LinkState ReadState(out uint seq)
+    public void ReadState(out LinkState dst, out uint seq)
     {
         uint* s = (uint*)(basePtr + OffSeq);
         for (var spin = new SpinWait(); ; spin.SpinOnce())
         {
             uint s1 = Volatile.Read(ref *s);
             if ((s1 & 1) != 0) continue;
-            LinkState copy = *state;
+            dst = *state;
             Interlocked.MemoryBarrier();
-            if (Volatile.Read(ref *s) == s1) { seq = s1; return copy; }
+            if (Volatile.Read(ref *s) == s1) { seq = s1; return; }
         }
     }
 
@@ -183,7 +183,7 @@ public sealed unsafe partial class CoreLink : IDisposable
     }
 
     // The window is closing; voz quits too when its close_quits setting is on.
-    public void NotifyClosed() => Send(Cmd.SettingsClosed, null, 0);
+    public void NotifyClosed() => Send(Cmd.UiClosed, null, 0);
 
     // Empty name = Windows default mic / VB-Cable (auto).
     public bool SetCapture(string name) => SendName(Cmd.SetCapture, name);
@@ -198,7 +198,7 @@ public sealed unsafe partial class CoreLink : IDisposable
     // Synchronous: when this returns, the core has applied the command and rewritten its state.
     bool Send(Cmd cmd, void* data, int size)
     {
-        nint hwnd = (nint)Volatile.Read(ref *(ulong*)(basePtr + OffCoreHwnd));
+        nint hwnd = CoreHwnd;
         if (hwnd == 0) return false;
         var cds = new CopyDataStruct { dwData = (nuint)cmd, cbData = (uint)size, lpData = data };
         const uint WM_COPYDATA = 0x004A, SMTO_ABORTIFHUNG = 0x0002;
@@ -209,6 +209,10 @@ public sealed unsafe partial class CoreLink : IDisposable
     struct CopyDataStruct { public nuint dwData; public uint cbData; public void* lpData; }
 
     [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool IsWindow(nint hwnd);
+
+    [LibraryImport("user32.dll")]
     private static partial nint SendMessageTimeoutW(nint hwnd, uint msg, nint wParam, nint lParam, uint flags, uint timeoutMs, out nint result);
 
     public void Dispose()
@@ -216,6 +220,5 @@ public sealed unsafe partial class CoreLink : IDisposable
         view.SafeMemoryMappedViewHandle.ReleasePointer();
         view.Dispose();
         file.Dispose();
-        core?.Dispose();
     }
 }

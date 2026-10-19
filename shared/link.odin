@@ -4,7 +4,7 @@ import "core:sync"
 import "../dsp"
 
 // ---------------------------------------------------------------------------
-// Link: the block the core shares with an out-of-process settings frontend.
+// Link: the block the core shares with an out-of-process UI frontend.
 // The core keeps its Meters and Param_Exchange inside it, so the audio thread is unchanged.
 // The header lets a foreign frontend (C#) check its mirrors before touching anything.
 //
@@ -18,7 +18,7 @@ import "../dsp"
 
 LINK_NAME        :: "Local\\voz.link"
 LINK_MAGIC       :: u32(0x6B6E_6C76) // "vlnk" little-endian
-LINK_VERSION     :: u32(2)
+LINK_VERSION     :: u32(3)
 LINK_MAX_DEVICES :: 32
 LINK_NAME_MAX    :: 256
 
@@ -27,9 +27,10 @@ Link_Cmd :: enum u32 {
 	Set_Params,   // payload: dsp.Params
 	Set_Capture,  // payload: Link_Name; empty = Windows default mic
 	Set_Playback, // payload: Link_Name; empty = VB-Cable (auto)
-	Settings_Closed, // no payload; the core quits if close_quits is set
+	UI_Closed, // no payload; the core quits if close_quits is set
 }
 
+// Like config.Name, but with a u32 length so the C# mirror stays a plain blittable struct.
 Link_Name :: struct {
 	len:  u32,
 	text: [LINK_NAME_MAX]u8, // UTF-8, not NUL terminated
@@ -54,12 +55,10 @@ Link :: struct {
 	size:            u32,
 	meters_offset:   u32,
 	meters_size:     u32,
-	exchange_offset: u32,
 	params_size:     u32,
-	core_pid:        u32,
 	state_offset:    u32,
 	state_size:      u32,
-	core_hwnd:       u64, // where commands go; 0 until the core's window exists
+	core_hwnd:       u64, // where commands go, and how a frontend tells the core is alive; 0 until it exists
 	seq:             u32, // sequence lock over `state`: odd while the core writes it
 	meters:          Meters,
 	exchange:        Param_Exchange,
@@ -67,7 +66,7 @@ Link :: struct {
 }
 
 // Fills the header and the exchange. Call before the audio device starts.
-link_init :: proc(l: ^Link, initial: dsp.Params, pid: u32) {
+link_init :: proc(l: ^Link, initial: dsp.Params) {
 	l.meters = {}
 	exchange_init(&l.exchange, initial)
 	l.state = {}
@@ -76,11 +75,9 @@ link_init :: proc(l: ^Link, initial: dsp.Params, pid: u32) {
 	l.size            = size_of(Link)
 	l.meters_offset   = u32(offset_of(Link, meters))
 	l.meters_size     = size_of(Meters)
-	l.exchange_offset = u32(offset_of(Link, exchange))
 	l.params_size     = size_of(dsp.Params)
 	l.state_offset    = u32(offset_of(Link, state))
 	l.state_size      = size_of(Link_State)
-	l.core_pid        = pid
 	l.version         = LINK_VERSION
 	sync.atomic_store_explicit(&l.magic, LINK_MAGIC, .Release) // last: the header is complete
 }
