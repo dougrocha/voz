@@ -515,13 +515,16 @@ show_window :: proc(app: ^App, show: bool) {
 // Devices
 // ---------------------------------------------------------------------------
 
-// Saved mic if connected, else the current Windows default (a mic fallback is harmless).
+// Saved mic if connected, else the Windows default, else the first mic (a mic fallback is
+// harmless). The list never holds a VB-Cable output, so when Windows' default mic is one, this
+// picks a real mic instead of letting the system default loop voz's output back in.
 @(private)
 capture_target :: proc(app: ^App) -> ^audio.Device_Info {
 	d := &app.devices
 	devs := d.capture[:d.capture_count]
 	if dev := audio.device_find(devs, config.name_string(&app.cfg.devices.capture)); dev != nil do return dev
-	return audio.device_default(devs)
+	if dev := audio.device_default(devs); dev != nil do return dev
+	return len(devs) > 0 ? &devs[0] : nil
 }
 
 // Saved output, or the first VB-Cable input when none is saved. Never the default output:
@@ -559,14 +562,20 @@ reconcile_open :: proc(app: ^App) -> bool {
 		return false
 	}
 	cap := capture_target(app)
-	cap_name := cap != nil ? audio.device_name(cap) : ""
+	if cap == nil {
+		audio.engine_stop(app.engine)
+		app.open_capture.len, app.open_playback.len = 0, 0
+		status(app, "No microphone found.", .Error)
+		return false
+	}
+	cap_name := audio.device_name(cap)
 	if audio.engine_running(app.engine) &&
 	   config.name_string(&app.open_playback) == audio.device_name(play) &&
 	   config.name_string(&app.open_capture) == cap_name {
 		return true
 	}
 
-	ok := audio.engine_start(app.engine, cap != nil ? &cap.id : nil, &play.id, audio.DEFAULT_PERIOD_FRAMES)
+	ok := audio.engine_start(app.engine, &cap.id, &play.id, audio.DEFAULT_PERIOD_FRAMES)
 	if ok {
 		config.name_set(&app.open_capture, cap_name)
 		config.name_set(&app.open_playback, audio.device_name(play))

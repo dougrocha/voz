@@ -206,7 +206,16 @@ enum_callback :: proc "c" (ctx: ^ma.context_type, kind: ma.device_type, info: ^m
 	}
 	d.name[n]  = 0
 	d.name_len = u8(n)
+	// Never offer a VB-Cable output as a mic: that's voz's own output, and recording it loops.
+	if kind == .capture && is_cable_output(device_name(d)) do out.capture_count -= 1
 	return true // keep enumerating
+}
+
+// VB-Cable's capture side: "CABLE Output (VB-Audio Virtual Cable)", "CABLE-A Output (...)", ...
+is_cable_output :: proc "contextless" (name: string) -> bool {
+	if len(name) < 5 || name[:5] != "CABLE" do return false
+	for i in 5 ..< len(name) - 6 + 1 do if name[i:][:6] == "Output" do return true
+	return false
 }
 
 device_name :: proc "contextless" (d: ^Device_Info) -> string {
