@@ -12,8 +12,9 @@ public sealed partial class MainWindow : Window
     const double FallDbPerSec = 24;  // same ballistics as the Odin meter
 
     readonly DispatcherTimer tick = new() { Interval = TimeSpan.FromMilliseconds(33) };
-    readonly Random rng = new(3);
-    double t, shownDb = MeterFloorDb, outDb = MeterFloorDb;
+    CoreLink? link;
+    int retryTicks;
+    double shownDb = MeterFloorDb, outDb = MeterFloorDb;
 
     public MainWindow()
     {
@@ -28,34 +29,34 @@ public sealed partial class MainWindow : Window
         MeterTrack.SizeChanged += (_, _) => PlaceThresholds();
         tick.Tick += (_, _) => Step(tick.Interval.TotalSeconds);
         tick.Start();
-        Closed += (_, _) => tick.Stop();
+        Closed += (_, _) => { tick.Stop(); link?.Dispose(); };
     }
 
-    // POC: a fake speech-like signal (syllables in phrases, room noise between them).
     void Step(double dt)
     {
-        t += dt;
-        bool talking = (t % 5.0) < 3.2;
-        double db = -68 + rng.NextDouble() * 4;
-        if (talking)
+        if (link is { CoreAlive: false }) { link.Dispose(); link = null; }
+        if (link is null && --retryTicks <= 0)
         {
-            double syllable = Math.Abs(Math.Sin(t * 9.0)) * (0.6 + 0.4 * Math.Sin(t * 1.7));
-            db = -42 + 36 * syllable + rng.NextDouble() * 3;
+            retryTicks = 30; // look for voz about once a second
+            link = CoreLink.TryOpen(out string? error);
+            StatusText.Text = link is not null ? "Connected to voz" : error ?? "voz isn't running";
         }
 
+        var m = link?.ReadMeters() ?? new MeterSnapshot(0, 0, 0, 0, -1, false);
+
         // Instant attack, fixed fall.
-        shownDb = Math.Max(db, shownDb - FallDbPerSec * dt);
-        bool gateOpen = !GateToggle.IsOn || db > GateSlider.Value;
-        double compOver = CompToggle.IsOn ? Math.Max(0, db - CompSlider.Value) * (1 - 1 / 3.0) : 0;
-        double outTarget = gateOpen ? db - compOver : MeterFloorDb;
-        outDb = Math.Max(outTarget, outDb - FallDbPerSec * dt);
+        shownDb = Math.Max(ToDb(m.InPeak), shownDb - FallDbPerSec * dt);
+        outDb = Math.Max(ToDb(m.OutPeak), outDb - FallDbPerSec * dt);
 
         double h = MeterTrack.ActualHeight;
         InBar.Height = Frac(shownDb) * h;
         OutBar.Height = Frac(outDb) * h;
         LevelText.Text = shownDb <= MeterFloorDb + 0.5 ? "-∞ dB" : $"{shownDb:0} dB";
-        VoicePill.Opacity = talking && NsToggle.IsOn ? 1.0 : 0.25;
+        VoicePill.Opacity = m.Vad >= 0.5f ? 1.0 : 0.25;
+        if (link is not null && m.NsSuspended) StatusText.Text = "Noise suppression paused: CPU overloaded";
     }
+
+    static double ToDb(float x) => x > 1e-6f ? 20 * Math.Log10(x) : MeterFloorDb;
 
     void Thresholds_Changed(object sender, RangeBaseValueChangedEventArgs e) => PlaceThresholds();
 

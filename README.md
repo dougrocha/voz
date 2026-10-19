@@ -35,4 +35,14 @@ UI preview off Windows (renders the real panel to PNG with stb_truetype; build t
 odin run tools/snapshot -o:speed -- <out_dir> <regular.ttf> <semibold.ttf> [scale]
 ```
 
+Settings app (in progress, PLAN §14): `settings/` is a WinUI 3 frontend that talks to the running `voz.exe`
+through shared memory. Needs the .NET 10 SDK:
+
+```
+dotnet build settings -p:Platform=x64
+```
+
+Closing the voz window quits voz for now (`close_quits = true`). Set `close_quits = false` in `voz.ini` to hide to
+the tray instead.
+
 Design and budgets: [PLAN.md](PLAN.md).

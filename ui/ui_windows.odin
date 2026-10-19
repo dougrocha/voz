@@ -308,7 +308,8 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 		if wp & 0xFFF0 == win.SC_MINIMIZE { show_window(app, false); return 0 } // minimize = hide to tray
 
 	case win.WM_CLOSE:
-		show_window(app, false) // close hides; quit lives in the tray menu
+		if app.cfg.close_quits do win.DestroyWindow(hwnd) // exits, like Quit in the tray menu
+		else do show_window(app, false)                // hides; quit lives in the tray menu
 		return 0
 
 	case win.WM_DPICHANGED:

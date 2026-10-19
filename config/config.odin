@@ -43,10 +43,11 @@ Config :: struct {
 	devices:         Device_Choice,
 	hotkeys:         [Hotkey_Action]Hotkey,
 	start_minimized: bool,
+	close_quits:     bool, // closing the window exits voz instead of hiding it to the tray
 }
 
 config_default :: proc "contextless" () -> Config {
-	return {params = dsp.params_default(), start_minimized = true}
+	return {params = dsp.params_default(), start_minimized = true, close_quits = true}
 }
 
 // ---------------------------------------------------------------------------
@@ -115,6 +116,7 @@ KEYS := [?]Key{
 	{"hotkey_toggle_bypass_vk",   .U16, HK + uintptr(Hotkey_Action.Toggle_Bypass) * size_of(Hotkey) + offset_of(Hotkey, vk)},
 
 	{"start_minimized", .Bool, offset_of(Config, start_minimized)},
+	{"close_quits",     .Bool, offset_of(Config, close_quits)},
 }
 
 @(private, rodata)

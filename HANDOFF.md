@@ -32,7 +32,11 @@ Mic → DSP chain (high-pass → RNNoise → gate → EQ → compressor) → VB-
 | `config/` | Done. `%APPDATA%\voz\voz.ini`, debounced save, sanitize. |
 | `ui/` | Done. Custom-drawn panel, tray, DPI, light/dark, meter. Portable parts render off Windows via `tools/snapshot`. |
 | `vendor/rnnoise/` | RNNoise 0.2 (BSD-3). Build once: `vendor\rnnoise\build_rnnoise.bat` (finds MSVC via vswhere). |
-| `tests/` | 16 offline tests (`odin test tests`), all passing. `chain_cost` logs CPU for noise and silence. |
+| `tests/` | 17 offline tests (`odin test tests`), all passing. `chain_cost` logs CPU for noise and silence. |
+| `shared/link*.odin` | Done (split phase 1). Meters and the param exchange live in the shared `Local\voz.link` block. |
+| `settings/` | WinUI 3 settings app (C#, .NET 10, Windows App SDK 2.5). Shows live meters from the core; the controls aren't wired yet (phases 2–4). |
+
+**Direction (owner-approved):** the core stays Odin and the settings UI becomes a separate native process: WinUI on Windows, the Odin UI on Linux. See PLAN §14. The current WinUI layout is a starting point, not the final design. `close_quits` defaults to on while debugging: closing the window exits voz.
 
 Measured on the owner's machine (`-o:speed`, full chain with noise suppression): about 0.9% of a core on steady noise and 0.7% on silence. Without FTZ/DAZ, the silent tail after speech cost 10% (RNNoise's state decays into denormals).
 
@@ -53,4 +57,5 @@ Requires VB-Cable installed on the test machine.
 ## Open decisions (ask the owner, don't assume)
 
 - Global hotkey for bypass/mute: the plumbing exists, but nothing is registered by default.
+- Split phase 2 (params from the settings app): which process owns the config file while both run.
 - Closing the device-change gaps in PLAN §13 with an `IMMNotificationClient`.

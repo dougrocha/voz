@@ -352,3 +352,43 @@ odin build . -out:voz.exe -o:speed -subsystem:windows -resource:ui/resources.rc
 - **Device loss:** when an unplugged explicit device fails to stop, miniaudio sends no notification. That case is caught by `WM_DEVICECHANGE`, or by the meter-tick check while visible. Not caught: an endpoint disabled in Sound settings while voz sits in the tray, and a default-mic change with no hardware event. Both are picked up the next time the window opens. Closing that gap would mean our own `IMMNotificationClient` (COM), not polling.
 - **Never the default output:** with no saved output and no "CABLE Input", voz doesn't start. Falling back to speakers would make a mic → speakers feedback loop.
 - **Allocation:** miniaudio mallocs inside `device_init`, so a device restart allocates. That's outside our code and happens only on device change, never in the callback.
+
+---
+
+## 14. Split: Odin core + native settings app
+
+The core stays small and always running; the settings UI is a separate process that exists only while its window is open. On Windows that's `voz-settings.exe` (WinUI 3, C#, NativeAOT, self-contained, `settings/`). The Odin-drawn UI stays as the Linux settings frontend. Shipping is one unpackaged folder: `voz.exe` plus `voz-settings/`.
+
+| Process | Owns | Memory |
+|---|---|---|
+| `voz.exe` (Odin) | audio, DSP, config file, tray icon, device reconcile | a few MB, always |
+| `voz-settings.exe` (C#) | the settings window only | ~100 MB, only while open |
+
+**The link:** one named shared-memory block, `Local\voz.link` (Linux later: `shm_open`/`memfd`). The core creates it at startup and keeps `g_meters` and `g_exchange` inside it, so the audio thread's code is unchanged. It's one page, pagefile-backed.
+
+```odin
+Link :: struct {
+	magic, version:    u32,  // LINK_MAGIC, LINK_VERSION: a frontend refuses anything else
+	size:              u32,  // size_of(Link)
+	meters_offset:     u32,  // offsets and sizes let a foreign frontend check its mirror
+	meters_size:       u32,
+	exchange_offset:   u32,
+	params_size:       u32,
+	core_pid:          u32,  // liveness: the frontend watches this process
+	meters:            Meters,
+	exchange:          Param_Exchange,
+}
+```
+
+**Rules:**
+- The audio thread doesn't know the link exists: it still sees `^Meters` and `^Param_Exchange`.
+- One frontend at a time is the exchange's writer (it's single-writer). On Windows that becomes the settings app once it controls params (phase 2).
+- Meter peaks are read-and-reset, so only the visible frontend reads them.
+- Mirrors in C# are checked against the header's sizes and offsets at connect; a mismatch means "voz and voz-settings are different versions".
+- The core never waits on the frontend. If the settings app crashes, the core doesn't notice or care.
+
+**Phases:**
+1. **Meters (done first):** the link exists; the settings app shows live meters, and says when voz isn't running.
+2. **Params:** C# mirror of `dsp.Params`; the settings app publishes into the exchange and posts `WM_APP_PARAMS` to the core's window, which saves the config (debounced, as now). A `params` copy in the link gives the settings app the current values when it opens.
+3. **Devices:** the core writes the device list into the link; the settings app posts the selection.
+4. **Tray launches the app:** on Windows the core keeps a hidden message window and the tray; clicking it launches or focuses `voz-settings.exe`. The Odin window code becomes Linux-only.

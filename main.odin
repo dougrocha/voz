@@ -10,8 +10,8 @@ import "shared"
 import "ui"
 
 // All long-lived state is global and fixed-size. Nothing is heap allocated after init.
-g_exchange: shared.Param_Exchange
-g_meters:   shared.Meters
+// Meters and the param exchange live in the Link, shared with voz-settings.exe (PLAN §14).
+g_link_local: shared.Link // used only if the shared mapping can't be created
 g_engine:   audio.Engine
 g_app:      ui.App
 
@@ -32,13 +32,15 @@ main :: proc() {
 	g_app.cfg = config.config_default()
 	have_cfg := config.config_path(&g_app.cfg_path) && config.config_load(&g_app.cfg_path, &g_app.cfg)
 
-	shared.exchange_init(&g_exchange, g_app.cfg.params)
-	g_app.exchange = &g_exchange
-	g_app.meters   = &g_meters
+	link := shared.link_create()
+	if link == nil do link = &g_link_local
+	shared.link_init(link, g_app.cfg.params, win.GetCurrentProcessId())
+	g_app.exchange = &link.exchange
+	g_app.meters   = &link.meters
 	g_app.engine   = &g_engine
 	g_engine.ui_notify = notify_device_lost
 
-	if !audio.engine_init(&g_engine, &g_exchange, &g_meters) {
+	if !audio.engine_init(&g_engine, &link.exchange, &link.meters) {
 		win.MessageBoxW(nil, "Couldn't initialize WASAPI.", "voz", win.MB_ICONERROR)
 		return
 	}

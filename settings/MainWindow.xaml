@@ -131,7 +131,7 @@
                     </Border>
 
                     <Grid Margin="0,12,0,0" ColumnDefinitions="*,Auto">
-                        <TextBlock Text="POC · meter shows simulated audio" VerticalAlignment="Center" Style="{StaticResource CardHint}" />
+                        <TextBlock x:Name="StatusText" Text="Looking for voz…" VerticalAlignment="Center" Style="{StaticResource CardHint}" />
                         <ToggleButton Grid.Column="1" Content="Bypass" />
                     </Grid>
                 </StackPanel>
