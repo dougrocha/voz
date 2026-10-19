@@ -22,7 +22,7 @@ foreign kernel32 {
 }
 
 main :: proc() {
-	// One instance: a second launch just brings the first one's window up.
+	// One instance: a second launch just opens the first one's settings window.
 	CreateMutexW(nil, false, "Local\\voz.single-instance")
 	if win.GetLastError() == win.ERROR_ALREADY_EXISTS {
 		if h := win.FindWindowW("voz", nil); h != nil do win.PostMessageW(h, ui.WM_APP_SHOW, 0, 0)
@@ -36,7 +36,6 @@ main :: proc() {
 	if link == nil do link = &g_link_local
 	shared.link_init(link, g_app.cfg.params, win.GetCurrentProcessId())
 	g_app.exchange = &link.exchange
-	g_app.meters   = &link.meters
 	g_app.link     = link
 	g_app.engine   = &g_engine
 	g_engine.ui_notify = notify_device_lost
@@ -52,7 +51,7 @@ main :: proc() {
 		context.temp_allocator = mem.panic_allocator()
 	}
 
-	// First run (no config file) shows the window so there's something to find.
+	// First run (no config file) opens the settings so there's something to find.
 	if !ui.ui_init(&g_app, !have_cfg || !g_app.cfg.start_minimized) {
 		win.MessageBoxW(nil, "Couldn't create the window.", "voz", win.MB_ICONERROR)
 		return

@@ -27,6 +27,7 @@ Link_Cmd :: enum u32 {
 	Set_Params,   // payload: dsp.Params
 	Set_Capture,  // payload: Link_Name; empty = Windows default mic
 	Set_Playback, // payload: Link_Name; empty = VB-Cable (auto)
+	Settings_Closed, // no payload; the core quits if close_quits is set
 }
 
 Link_Name :: struct {

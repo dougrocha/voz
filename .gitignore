@@ -9,3 +9,4 @@ vendor/rnnoise/*.a
 vendor/rnnoise/*.obj
 settings/bin/
 settings/obj/
+voz-settings/

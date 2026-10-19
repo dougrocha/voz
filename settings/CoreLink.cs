@@ -96,7 +96,7 @@ public sealed unsafe partial class CoreLink : IDisposable
     const int OffMagic = 0, OffVersion = 4, OffMetersOffset = 12, OffMetersSize = 16, OffParamsSize = 24,
         OffCorePid = 28, OffStateOffset = 32, OffStateSize = 36, OffCoreHwnd = 40 /* u64 */, OffSeq = 48;
 
-    enum Cmd : uint { SetParams = 1, SetCapture = 2, SetPlayback = 3 }
+    enum Cmd : uint { SetParams = 1, SetCapture = 2, SetPlayback = 3, SettingsClosed = 4 }
 
     readonly MemoryMappedFile file;
     readonly MemoryMappedViewAccessor view;
@@ -181,6 +181,9 @@ public sealed unsafe partial class CoreLink : IDisposable
     {
         fixed (Params* ptr = &p) return Send(Cmd.SetParams, ptr, sizeof(Params));
     }
+
+    // The window is closing; voz quits too when its close_quits setting is on.
+    public void NotifyClosed() => Send(Cmd.SettingsClosed, null, 0);
 
     // Empty name = Windows default mic / VB-Cable (auto).
     public bool SetCapture(string name) => SendName(Cmd.SetCapture, name);

@@ -1,3 +1,4 @@
+#+build !windows
 package ui
 
 import "core:math"
@@ -15,7 +16,6 @@ METER_DB_MIN :: f32(-60)
 
 Page :: enum u8 { Main, Advanced }
 Popup :: enum u8 { None, Capture, Playback }
-Status_Kind :: enum u8 { Ok, Warn, Error }
 
 Ctl :: enum u32 {
 	None,

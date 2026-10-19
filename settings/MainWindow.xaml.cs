@@ -38,7 +38,7 @@ public sealed partial class MainWindow : Window
         MeterTrack.SizeChanged += (_, _) => PlaceThresholds();
         tick.Tick += (_, _) => Step(tick.Interval.TotalSeconds);
         tick.Start();
-        Closed += (_, _) => { tick.Stop(); link?.Dispose(); };
+        Closed += (_, _) => { tick.Stop(); link?.NotifyClosed(); link?.Dispose(); };
     }
 
     void Step(double dt)
