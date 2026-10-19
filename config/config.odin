@@ -47,7 +47,7 @@ Config :: struct {
 }
 
 config_default :: proc "contextless" () -> Config {
-	return {params = dsp.params_default(), start_minimized = true, close_quits = true}
+	return {params = dsp.params_default(), start_minimized = false, close_quits = true} // debug defaults: window shows, close quits
 }
 
 // ---------------------------------------------------------------------------
