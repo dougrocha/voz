@@ -204,16 +204,3 @@ chevron_left :: proc "contextless" (c: ^Canvas, cx, cy, size, width: f32, col: C
 	stroke_line(c, cx + size * 0.5, cy - size, cx - size * 0.5, cy, width, col)
 	stroke_line(c, cx - size * 0.5, cy, cx + size * 0.5, cy + size, width, col)
 }
-
-// Diagonal hatch inside r (meter's gated zone).
-hatch :: proc "contextless" (c: ^Canvas, r: Rect, spacing, width: f32, col: Color) {
-	x0, y0, x1, y1 := span(c, r, 0)
-	for y in y0 ..< y1 {
-		row := c.px[y * c.w:]
-		for x in x0 ..< x1 {
-			t := math.mod(f32(x) + f32(y), spacing)
-			d := min(t, spacing - t) - width * 0.5
-			if d < 0.5 do blend(&row[x], col, clamp(0.5 - d, 0, 1))
-		}
-	}
-}

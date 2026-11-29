@@ -26,7 +26,6 @@ Theme :: struct {
 	knob:        Color, // slider thumb, toggle knob
 	track:       Color, // slider rail
 	meter_bg:    Color,
-	gated:       Color,
 	green:       Color,
 	red:         Color,
 	amber:       Color,
@@ -44,7 +43,7 @@ theme_make :: proc "contextless" (dark: bool) -> Theme {
 			text = rgb(237, 238, 240), sub = rgb(160, 165, 174), faint = rgb(107, 112, 122), disabled = rgb(74, 78, 86),
 			accent = rgb(165, 148, 255), accent_hover = rgb(182, 168, 255), on_accent = rgb(21, 18, 31),
 			knob = rgb(242, 242, 245), track = rgb(44, 48, 55),
-			meter_bg = rgb(11, 12, 14), gated = rgb(7, 8, 9),
+			meter_bg = rgb(11, 12, 14),
 			green = rgb(91, 228, 155), red = rgb(255, 92, 108), amber = rgb(255, 181, 71),
 			close_hover = rgb(229, 56, 76),
 			shadow = Color(0x80000000),
@@ -58,7 +57,7 @@ theme_make :: proc "contextless" (dark: bool) -> Theme {
 		text = rgb(22, 23, 26), sub = rgb(92, 97, 107), faint = rgb(142, 147, 156), disabled = rgb(184, 188, 196),
 		accent = rgb(107, 79, 240), accent_hover = rgb(92, 64, 224), on_accent = rgb(255, 255, 255),
 		knob = rgb(255, 255, 255), track = rgb(222, 224, 229),
-		meter_bg = rgb(236, 237, 240), gated = rgb(220, 221, 226),
+		meter_bg = rgb(236, 237, 240),
 		green = rgb(24, 168, 102), red = rgb(229, 56, 76), amber = rgb(217, 138, 0),
 		close_hover = rgb(229, 56, 76),
 		shadow = Color(0x28000000),

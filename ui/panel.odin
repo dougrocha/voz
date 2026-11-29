@@ -262,8 +262,8 @@ slider_row :: proc(ui: ^Ui, id: Ctl, RX, RW, cy: f32, name: string, v: ^f32, lo,
 }
 
 // ---------------------------------------------------------------------------
-// Meter: input level (main bar), output (thin), gain reduction (from top),
-// draggable compressor (red) and gate (amber) threshold lines.
+// Meter: segmented IN and OUT bars, gain reduction (GR) hanging from the top between them,
+// draggable gate (amber, "G") and compressor (red, "C") threshold lines across both bars.
 // ---------------------------------------------------------------------------
 
 @(private)
@@ -278,82 +278,84 @@ meter :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (changed: bool) {
 
 	// Voice indicator: RNNoise thinks you're talking. Hidden when RNNoise isn't running.
 	if p.vad >= 0 {
-		vr := Rect{cr.x + cr.w - 58, cr.y + 9, 46, 18}
 		talking := p.vad >= pr.gate_voice_thresh
-		if talking {
-			fill_rrect(ui.c, S(ui, vr), 9 * ui.s, th.green)
-		} else {
-			stroke_rrect(ui.c, S(ui, vr), 9 * ui.s, max(1, ui.s), th.faint)
-		}
-		label(ui, &ui.f.small_strong, vr.x + vr.w / 2, vr.y + vr.h / 2, "Voice", talking ? (th.dark ? rgb(0, 0, 0) : rgb(255, 255, 255)) : th.faint, .Center)
+		rx := cr.x + cr.w - 14
+		label(ui, &ui.f.small_strong, rx, cr.y + 18, "VOICE", talking ? th.green : th.faint, .Right)
+		tw := text_width(ui.gc, &ui.f.small_strong, "VOICE") / ui.s
+		dx, dy := (rx - tw - 8) * ui.s, (cr.y + 18) * ui.s
+		if talking do fill_circle(ui.c, dx, dy, 6 * ui.s, with_alpha(th.green, 0.25)) // glow
+		fill_circle(ui.c, dx, dy, 3.5 * ui.s, talking ? th.green : th.disabled)
 	}
 
-	top, bot := cr.y + 36, cr.y + cr.h - 30
+	top, bot := cr.y + 40, cr.y + cr.h - 30
 	ydb :: proc(top, bot, db: f32) -> f32 { return top + (bot - top) * clamp(db / METER_DB_MIN, 0, 1) }
-	BX :: f32(16 + 44); BW :: f32(34)
-	OX :: BX + BW + 6; OW :: f32(8)
-	GX :: OX + OW + 4; GW :: f32(8)
-	PX :: GX + GW + 6 // threshold pills
+	IX :: f32(16 + 38); BW :: f32(18) // IN
+	GX :: IX + BW + 8;  GW :: f32(6)  // GR
+	OX :: GX + GW + 8                  // OUT
+	PX :: OX + BW + 6                  // threshold pills
 
 	for db := f32(0); db >= METER_DB_MIN; db -= 10 {
 		num: [8]u8
-		label(ui, &ui.f.small, BX - 8, ydb(top, bot, db), num_text(num[:], db, 0), th.faint, .Right)
+		y := ydb(top, bot, db)
+		label(ui, &ui.f.small, IX - 10, y, num_text(num[:], db, 0), th.faint, .Right)
+		fill_rect(ui.c, S(ui, {IX - 6, y - 0.5, 3, 1}), th.disabled)
 	}
 
-	// Tracks.
-	fill_rrect(ui.c, S(ui, {BX, top, BW, bot - top}), 4 * ui.s, th.meter_bg)
-	fill_rrect(ui.c, S(ui, {OX, top, OW, bot - top}), 3 * ui.s, th.meter_bg)
-	fill_rrect(ui.c, S(ui, {GX, top, GW, bot - top}), 3 * ui.s, th.meter_bg)
+	// Below the gate line is dimmed (the gate is closing there). On IN, segments above the
+	// compressor threshold light red; on OUT, only the last 3 dB before clipping do.
+	gate_db := pr.gate_on ? pr.gate_thresh_db : METER_DB_MIN
+	seg_bar(ui, IX, BW, top, bot, p.in_db, p.peak_db, gate_db, pr.comp_on ? pr.comp_thresh_db : -3, th.green, th.red)
+	seg_bar(ui, OX, BW, top, bot, p.out_db, METER_DB_MIN, METER_DB_MIN, -3, th.accent, th.red)
 
-	// Gated zone below the gate line.
-	gy := ydb(top, bot, pr.gate_thresh_db)
-	if pr.gate_on {
-		fill_rrect(ui.c, S(ui, {BX, gy, BW, bot - gy}), 4 * ui.s, th.gated)
-		hatch(ui.c, S(ui, {BX + 2, gy + 1, BW - 4, bot - gy - 3}), 6 * ui.s, 1 * ui.s, with_alpha(th.faint, 0.25))
-	}
-
-	// Input bar: green; red above the compressor threshold; dimmed below the gate line.
-	ly := ydb(top, bot, p.in_db)
-	cy := ydb(top, bot, pr.comp_thresh_db)
-	inner := Rect{BX + 3, ly, BW - 6, bot - 3 - ly}
-	if inner.h > 0 {
-		fill_rrect(ui.c, S(ui, inner), 3 * ui.s, th.green)
-		if pr.comp_on && ly < cy do fill_rrect(ui.c, S(ui, {inner.x, ly, inner.w, cy - ly}), 3 * ui.s, th.red)
-		if pr.gate_on && ly < gy {
-			fill_rect(ui.c, S(ui, {inner.x, gy, inner.w, bot - 3 - gy}), with_alpha(th.gated, 0.55))
-		}
-	}
-	// Peak hold tick.
-	if p.peak_db > METER_DB_MIN + 0.5 {
-		py := ydb(top, bot, p.peak_db)
-		fill_rrect(ui.c, S(ui, {BX + 3, py - 1, BW - 6, 2}), 1 * ui.s, th.text)
-	}
-	// Output (thin) and gain reduction (down from the top, 0..30 dB full height... scaled like dB).
-	oy := ydb(top, bot, p.out_db)
-	if bot - 1 - oy > 0 do fill_rrect(ui.c, S(ui, {OX + 1, oy, OW - 2, bot - 1 - oy}), 2 * ui.s, th.accent)
+	// Gain reduction, scaled like the dB axis so 6 dB of GR spans 6 dB of scale.
+	fill_rrect(ui.c, S(ui, {GX, top - 2, GW, bot - top + 4}), 3 * ui.s, th.meter_bg)
 	grh := (bot - top) * clamp(p.gr_db / -METER_DB_MIN, 0, 1)
-	if grh > 0.5 do fill_rrect(ui.c, S(ui, {GX + 1, top + 1, GW - 2, grh}), 2 * ui.s, th.red)
+	if grh > 0.5 do fill_rrect(ui.c, S(ui, {GX + 1, top, GW - 2, grh}), 2 * ui.s, th.red)
 
 	// Threshold lines. Gate first so the compressor line wins when they overlap.
-	changed |= threshold(ui, .Gate_Line, &pr.gate_thresh_db, top, bot, BX, PX, th.amber, pr.gate_on)
-	changed |= threshold(ui, .Comp_Line, &pr.comp_thresh_db, top, bot, BX, PX, th.red, pr.comp_on)
+	changed |= threshold(ui, .Gate_Line, &pr.gate_thresh_db, top, bot, IX, PX, th.amber, "G", pr.gate_on)
+	changed |= threshold(ui, .Comp_Line, &pr.comp_thresh_db, top, bot, IX, PX, th.red, "C", pr.comp_on)
 
-	// Legend.
+	// Column labels instead of a legend.
 	lg := cr.y + cr.h - 15
-	fill_rrect(ui.c, S(ui, {cr.x + 14, lg - 4, 8, 8}), 2 * ui.s, th.red)
-	label(ui, &ui.f.small, cr.x + 26, lg, "Comp", th.sub)
-	fill_rrect(ui.c, S(ui, {cr.x + 70, lg - 4, 8, 8}), 2 * ui.s, th.amber)
-	label(ui, &ui.f.small, cr.x + 82, lg, "Gate", th.sub)
-	fill_rrect(ui.c, S(ui, {cr.x + 118, lg - 4, 8, 8}), 2 * ui.s, th.accent)
-	label(ui, &ui.f.small, cr.x + 130, lg, "Out", th.sub)
+	label(ui, &ui.f.small_strong, IX + BW / 2, lg, "IN", th.sub, .Center)
+	label(ui, &ui.f.small, GX + GW / 2, lg, "GR", th.faint, .Center)
+	label(ui, &ui.f.small_strong, OX + BW / 2, lg, "OUT", th.sub, .Center)
 	return
 }
 
-// A horizontal draggable line + value pill. Disabled stages draw faded and still drag.
+// One LED-style bar: segments lit up to level_db, `hot` at or above hot_db, dimmed below dim_db.
+// The segment holding peak_db lights in the text colour. Segments snap to physical pixels.
 @(private)
-threshold :: proc(ui: ^Ui, id: Ctl, db: ^f32, top, bot, bx, px: f32, col: Color, on: bool) -> bool {
+seg_bar :: proc(ui: ^Ui, x, w, top, bot, level_db, peak_db, dim_db, hot_db: f32, base, hot: Color) {
+	th := &ui.th
+	s := ui.s
+	fill_rrect(ui.c, S(ui, {x - 2, top - 2, w + 4, bot - top + 4}), 4 * s, th.meter_bg)
+
+	pitch := max(math.round(4 * s), 3)
+	gap   := max(math.round(s), 1)
+	x0, x1 := math.round(x * s), math.round((x + w) * s)
+	ptop, pbot := top * s, bot * s
+	seg_db := -METER_DB_MIN * pitch / (pbot - ptop) // dB spanned by one segment
+	unlit := mix(th.meter_bg, th.text, th.dark ? 0.06 : 0.08)
+	show_peak := peak_db > METER_DB_MIN + 0.5
+
+	for y1 := math.round(pbot); y1 - pitch + gap >= ptop - 0.5; y1 -= pitch {
+		y0 := y1 - pitch + gap
+		db := METER_DB_MIN * ((y0 + y1) * 0.5 - ptop) / (pbot - ptop) // dB at the segment's centre
+		col := unlit
+		if db <= level_db do col = db >= hot_db ? hot : base
+		if show_peak && db <= peak_db && db > peak_db - seg_db do col = th.text
+		if db < dim_db do col = mix(th.meter_bg, col, col == unlit ? 0.5 : 0.4)
+		fill_rect(ui.c, {x0, y0, x1 - x0, y1 - y0}, col)
+	}
+}
+
+// A horizontal draggable line + "G -45" style pill. Disabled stages draw faded and still drag.
+@(private)
+threshold :: proc(ui: ^Ui, id: Ctl, db: ^f32, top, bot, bx, px: f32, col: Color, tag: string, on: bool) -> bool {
 	y := top + (bot - top) * clamp(db^ / METER_DB_MIN, 0, 1)
-	PW, PH :: f32(42), f32(20)
+	PW, PH :: f32(50), f32(20)
 	hit := Rect{bx - 4, y - 7, px + PW - bx + 4, 14}
 	it := interact(ui, u32(id), hit)
 	if it.hover || it.held do ui.cursor = .Resize_NS
@@ -368,13 +370,16 @@ threshold :: proc(ui: ^Ui, id: Ctl, db: ^f32, top, bot, bx, px: f32, col: Color,
 	}
 
 	c := on ? col : with_alpha(col, 0.4)
-	thick: f32 = it.hover || it.held ? 3 : 2
+	thick: f32 = it.hover || it.held ? 2 : 1.5
 	fill_rect(ui.c, S(ui, {bx - 4, y - thick / 2, px - bx + 4, thick}), c)
-	fill_rrect(ui.c, S(ui, {px, y - PH / 2, PW, PH}), PH / 2 * ui.s, c)
+	pill := Rect{px, y - PH / 2, PW, PH}
+	if it.hover || it.held do fill_shadow(ui.c, S(ui, {pill.x, pill.y + 2, pill.w, pill.h}), PH / 2 * ui.s, 6 * ui.s, ui.th.shadow)
+	fill_rrect(ui.c, S(ui, pill), PH / 2 * ui.s, c)
+	ink := ui.th.dark ? rgb(16, 16, 20) : rgb(255, 255, 255)
+	label(ui, &ui.f.small_strong, px + 9, y, tag, with_alpha(ink, 0.6))
 	num: [16]u8
 	is_whole := db^ == math.floor(db^)
-	text_col := ui.th.dark && id == .Gate_Line ? rgb(0, 0, 0) : rgb(255, 255, 255)
-	label(ui, &ui.f.small_strong, px + PW / 2, y, num_text(num[:], db^, is_whole ? 0 : 1), text_col, .Center)
+	label(ui, &ui.f.small_strong, px + PW - 9, y, num_text(num[:], db^, is_whole ? 0 : 1), ink, .Right)
 	return changed
 }
 
