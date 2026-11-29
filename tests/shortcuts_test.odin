@@ -147,7 +147,7 @@ shortcuts_page_capture :: proc(t: ^testing.T) {
 		u.mods, u.key = mods, k
 		return ui.panel_frame(u, p, m)
 	}
-	row :: proc(a: config.Hotkey_Action) -> f32 { return ui.HEADER + 40 + 6 + 22 + 44 * f32(a) } // row centers
+	row :: proc(a: config.Hotkey_Action) -> f32 { return ui.HEADER + 36 + 20 + 40 * f32(a) } // row centers, under the card heading
 
 	click(&u, &panel, &m, 400, row(.Toggle_Mute))
 	testing.expect(t, panel.capturing && panel.capture_action == .Toggle_Mute, "a click starts capture")

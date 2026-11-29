@@ -10,13 +10,13 @@ import "../dsp"
 // the canvas. Main page = meter + essentials; Advanced page replaces the right column.
 
 PANEL_W :: 640
-PANEL_H :: 518
+PANEL_H :: 574
 
 METER_DB_MIN :: f32(-60)
 CLIP_WARN_DB :: f32(-3)
 HEADER       :: 44
 
-Page :: enum u8 { Main, Advanced, Shortcuts }
+Page :: enum u8 { Main, EQ, Advanced, Shortcuts }
 Popup :: enum u8 { None, Capture, Playback, Monitor }
 Status_Kind :: enum u8 { Ok, Warn, Error }
 
@@ -39,6 +39,7 @@ Ctl :: enum u32 {
 	Limiter_On, Limiter_Ceiling,
 	Shortcuts_Nav,
 	Mute, Gate_Thresh, Comp_Thresh,
+	EQ_Nav,
 	Popup_Items    = 1000, // + item index
 	Monitor_Base   = 2000, // page_monitor.odin: its own ids are Monitor_Base + n
 	Shortcuts_Base = 3000, // page_shortcuts.odin: Shortcuts_Base + n
@@ -66,7 +67,7 @@ Panel :: struct {
 Panel_Model :: struct {
 	params:       ^dsp.Params,
 	capture:      []string, // [0] = "Default"
-	playback:     []string, // [0] = "VB-Cable (auto)"
+	playback:     []string, // [0] = "Auto (VB-Cable)"
 	capture_sel:  int,
 	playback_sel: int,
 	stats:        dsp.Chain_Stats,
@@ -162,14 +163,16 @@ panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) 
 
 	RX :: 16 + 160 + 12
 	RW :: PANEL_W - RX - 16
-	cap_anchor  := Rect{RX + 112, HEADER + 8, RW - 112 - 14, 32} // device names need the width
-	play_anchor := Rect{RX + 112, HEADER + 48, RW - 112 - 14, 32}
+	cap_anchor  := Rect{RX + ROW_SLIDER_X, HEADER + 36, RW - ROW_SLIDER_X - 16, 32} // the same column as the sliders below
+	play_anchor := Rect{RX + ROW_SLIDER_X, HEADER + 76, RW - ROW_SLIDER_X - 16, 32}
 
 	switch p.page {
 	case .Main:
 		c, mon := page_main(ui, p, m, RX, RW, cap_anchor, play_anchor)
 		res.params |= c
 		res.monitor |= mon
+	case .EQ:
+		res.params |= page_eq(ui, p, m, RX, RW)
 	case .Advanced:
 		res.params |= page_advanced(ui, p, m, RX, RW)
 	case .Shortcuts:
@@ -181,30 +184,37 @@ panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) 
 	sy: f32 = STATUS_Y
 	status, kind := m.status, m.status_kind
 	// What the other side hears comes first: nothing, or the unprocessed mic.
+	ptt_buf: [96]u8
 	if kind == .Ok && m.muted {
-		status, kind = "Muted", .Error
+		status, kind = "Muted: calls hear silence", .Error
 	} else if kind == .Ok && panel_out_muted(m) {
-		status, kind = "Push to talk: hold the key to speak", .Error
+		// Waiting for the key is normal, so it isn't shown as a fault.
+		key_buf: [64]u8
+		n := copy(ptt_buf[:], "Push to talk: hold ")
+		n += copy(ptt_buf[n:], hotkey_text(m.hotkeys[.Push_To_Talk], key_buf[:]))
+		status = string(ptt_buf[:n])
 	} else if m.params.bypass && kind == .Ok {
-		status, kind = "Bypassed", .Warn
+		status, kind = "Bypassed: sending your mic unprocessed", .Warn
 	} else if p.ns_suspended && kind == .Ok {
-		status, kind = "Noise suppression paused: CPU overloaded. Toggle it to retry.", .Warn
+		status, kind = "Noise suppression paused: CPU overloaded", .Warn
 	} else if len(m.notice) > 0 && kind == .Ok {
 		status, kind = m.notice, .Warn
-	} else if m.monitor.on != nil && m.monitor.on^ && m.monitor.status_kind != .Ok && len(m.monitor.status) > 0 && kind == .Ok {
-		status, kind = m.monitor.status, m.monitor.status_kind
 	}
-	ink := kind == .Ok ? th.sub : (kind == .Warn ? th.amber : th.red)
+	ink := kind == .Ok ? th.text : (kind == .Warn ? th.amber : th.red)
 	nav_w: f32 = 0
-	if p.page == .Main {
-		// The other pages, right aligned on the status row.
+	{
+		// The pages as tabs, right aligned on the status row; the current one is marked.
 		w_sc := nav_width(ui, "Settings")
 		w_ad := nav_width(ui, "Advanced")
-		nav_w = w_sc + w_ad
-		nav_link(ui, u32(Ctl.Advanced), RX + RW - nav_w + 8, sy, "Advanced", &p.page, .Advanced)
-		nav_link(ui, u32(Ctl.Shortcuts_Nav), RX + RW - w_sc + 8, sy, "Settings", &p.page, .Shortcuts)
+		w_eq := nav_width(ui, "EQ")
+		w_mn := nav_width(ui, "Main")
+		nav_w = w_sc + w_ad + w_eq + w_mn
+		nav_link(ui, u32(Ctl.Back), RX + RW - nav_w + 12, sy, "Main", &p.page, .Main)
+		nav_link(ui, u32(Ctl.EQ_Nav), RX + RW - nav_w + w_mn + 12, sy, "EQ", &p.page, .EQ)
+		nav_link(ui, u32(Ctl.Advanced), RX + RW - w_sc - w_ad + 12, sy, "Advanced", &p.page, .Advanced)
+		nav_link(ui, u32(Ctl.Shortcuts_Nav), RX + RW - w_sc + 12, sy, "Settings", &p.page, .Shortcuts)
 	}
-	label(ui, &ui.f.caption, 16, sy, status, ink, .Left, RX + RW - 16 - nav_w - 8)
+	label(ui, &ui.f.body, 16, sy, status, ink, .Left, RX + RW - 16 - nav_w - 8)
 
 	// Popup last: drawn on top, owns input while open.
 	if p.popup != .None {
@@ -237,31 +247,26 @@ panel_caption_hit :: proc "contextless" (x, y: f32) -> bool {
 // Bypass and Mute, left of the caption buttons.
 @(private)
 title_button_rect :: proc "contextless" (b: Title_Button) -> Rect {
-	W :: 66
-	x := caption_rect(.Minimize).x - 16 - W
-	if b == .Bypass do x -= W + 4
-	return {x, 9, W, HEADER - 18}
+	W :: 78
+	x := caption_rect(.Minimize).x - 28 - W
+	if b == .Bypass do x -= W + 8
+	return {x, 8, W, HEADER - 16}
 }
 
 @(private)
-title_button :: proc(ui: ^Ui, id: u32, r: Rect, text: string, on: bool, on_col: Color, half := false) -> bool {
+title_button :: proc(ui: ^Ui, id: u32, r: Rect, text: string, on: bool, on_col: Color) -> bool {
 	th := &ui.th
 	it := interact(ui, id, r)
-	// Faintly filled while off, solid while on. half: on because of
-	// something else (push-to-talk), so only tinted.
 	ink := th.text
 	switch {
 	case on:
 		fill_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, it.hover ? mix(on_col, th.bg, 0.12) : on_col)
-		ink = on_col == th.red ? rgb(255, 255, 255) : (on_col == th.text ? th.on_accent : rgb(24, 20, 12))
-	case half:
-		fill_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, with_alpha(on_col, it.hover ? 0.24 : 0.16))
-		stroke_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, max(1, ui.s), on_col)
-		ink = on_col
+		ink = on_col == th.text ? th.on_accent : rgb(24, 20, 12) // dark on amber and red alike
 	case it.hover:
-		fill_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, mix(th.ctrl_hover, th.text, 0.1))
+		fill_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, mix(th.bg, th.text, 0.10))
+		fallthrough
 	case:
-		fill_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, mix(th.bg, th.ctrl_hover, 0.6)) // faint, so it reads as a button
+		stroke_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, max(1, ui.s), mix(th.bg, th.text, 0.18)) // off: an outline, so a fill means on
 	}
 	label(ui, &ui.f.body, r.x + r.w / 2, r.y + r.h / 2, text, ink, .Center)
 	return it.clicked
@@ -285,9 +290,9 @@ title_bar :: proc(ui: ^Ui, m: ^Panel_Model) -> (minimize, close, bypass, mute: b
 		fill_rrect(ui.c, S(ui, {x, cy - h / 2, 3, h}), 1.5 * ui.s, th.accent)
 	}
 	label(ui, &ui.f.title, 40, cy, "voz", th.text)
-	bypass = title_button(ui, u32(Ctl.Bypass), title_button_rect(.Bypass), "Bypass", m.params.bypass, th.amber)
-	// Solid red when muted; tinted while push-to-talk holds the output silent.
-	mute = title_button(ui, u32(Ctl.Mute), title_button_rect(.Mute), "Mute", m.muted, th.red, panel_out_muted(m))
+	// On, they name the state they are in.
+	bypass = title_button(ui, u32(Ctl.Bypass), title_button_rect(.Bypass), m.params.bypass ? "Bypassed" : "Bypass", m.params.bypass, th.amber)
+	mute = title_button(ui, u32(Ctl.Mute), title_button_rect(.Mute), m.muted ? "Muted" : "Mute", m.muted, th.red)
 	minimize = caption_button(ui, u32(Ctl.Minimize), caption_rect(.Minimize), .Minimize)
 	close    = caption_button(ui, u32(Ctl.Close), caption_rect(.Close), .Close)
 	return
@@ -301,11 +306,11 @@ panel_escape :: proc "contextless" (p: ^Panel) -> bool {
 	return false
 }
 
-@(private) CHAIN_Y :: HEADER + 174
+@(private) CHAIN_Y :: HEADER + 202
 
 // Centre line of the nth chain row on Main.
 @(private)
-main_row_cy :: #force_inline proc "contextless" (n: int) -> f32 { return CHAIN_Y + 26 + 40 * f32(n) }
+main_row_cy :: #force_inline proc "contextless" (n: int) -> f32 { return CHAIN_Y + 54 + 40 * f32(n) }
 
 @(private)
 page_main :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, cap_anchor, play_anchor: Rect) -> (changed, mon: bool) {
@@ -314,12 +319,15 @@ page_main :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, cap_anchor, 
 	mm := &m.monitor
 
 	// Where the sound comes from and goes, then the chain in signal order.
-	card(ui, {RX, HEADER, RW, 166})
+	card(ui, {RX, HEADER, RW, 194})
 	card(ui, {RX, CHAIN_Y, RW, CONTENT_BOTTOM - CHAIN_Y})
+	label(ui, &ui.f.strong, RX + 16, HEADER + 20, "Devices", th.sub)
+	label(ui, &ui.f.strong, RX + 16, CHAIN_Y + 20, "Processing", th.sub)
 	mon_anchor := monitor_anchor(RX, RW)
 	label(ui, &ui.f.body, RX + 16, cap_anchor.y + 16, "Microphone", th.text)
 	label(ui, &ui.f.body, RX + 16, play_anchor.y + 16, "Output", th.text)
 	label(ui, &ui.f.body, RX + 16, mon_anchor.y + 16, "Monitor", th.text)
+	for y in ([?]f32{72, 112, 152}) do fill_rect(ui.c, S(ui, {RX + 16, HEADER + y, RW - 32, 1}), th.card_line)
 	if dropdown(ui, u32(Ctl.Capture), cap_anchor, device_short(m.capture[m.capture_sel])) { p.popup = .Capture; p.scroll = max(m.capture_sel - 3, 0) }
 	if dropdown(ui, u32(Ctl.Playback), play_anchor, device_short(m.playback[m.playback_sel])) { p.popup = .Playback; p.scroll = max(m.playback_sel - 3, 0) }
 	if dropdown(ui, monitor_id(.Device), mon_anchor, device_short(mm.devices[mm.sel])) { p.popup = .Monitor; p.scroll = max(mm.sel - 3, 0) }
@@ -327,13 +335,22 @@ page_main :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, cap_anchor, 
 		stroke_rrect(ui.c, S(ui, mon_anchor), CTRL_RADIUS * ui.s, max(1, ui.s), mm.status_kind == .Warn ? th.amber : th.red) // the cause of the warning below
 	}
 	cy := mon_anchor.y + 16 + 40
-	mon |= switch_row(ui, Ctl(monitor_id(.On)), RX, RW, cy, "Hear yourself", mm.on)
-	mon |= row_slider(ui, Ctl(monitor_id(.Volume)), RX, RW, cy, mm.volume_db, dsp.MONITOR_DB_MIN, dsp.MONITOR_DB_MAX, 0.5, " dB", mm.on^)
+	refused := mm.on^ && mm.status_kind != .Ok && len(mm.status) > 0
+	mon |= switch_row(ui, Ctl(monitor_id(.On)), RX, RW, cy, "Hear yourself", mm.on) // still on: voz paused it, you didn't
+	if refused {
+		// Why you hear nothing: the reason on the heading row, "Paused" where the level would be.
+		warn := mm.status_kind == .Warn ? th.amber : th.red
+		label(ui, &ui.f.caption, RX + RW - 16, HEADER + 20, mm.status, warn, .Right, RW - 120)
+	}
+	mon |= row_slider(ui, Ctl(monitor_id(.Volume)), RX, RW, cy, mm.volume_db, dsp.MONITOR_DB_MIN, dsp.MONITOR_DB_MAX, 0.5, " dB", mm.on^ && !refused, note = refused ? "Paused" : "")
 
-	// Bypass skips the chain, so its rows dim.
+	// Bypass skips the chain but the rows stay editable, so they keep their contrast; the card says it.
 	ROW :: 40
-	for i in 1 ..< 6 do fill_rect(ui.c, S(ui, {RX + 16, CHAIN_Y + 6 + f32(i) * ROW, RW - 32, 1}), th.card_line)
-	live := !pr.bypass
+	if pr.bypass do label(ui, &ui.f.caption, RX + RW - 16, CHAIN_Y + 20, "Not applied while bypassed", th.amber, .Right)
+	ui.quiet = pr.bypass // controls stay live but read as skipped; labels keep their contrast
+	defer ui.quiet = false
+	for i in 1 ..< 6 do fill_rect(ui.c, S(ui, {RX + 16, main_row_cy(i) - ROW / 2, RW - 32, 1}), th.card_line)
+	live := true
 	cy = main_row_cy(0)
 	// The row linked to a hovered meter handle gets a quiet fill.
 	if p.link != .None {
@@ -368,15 +385,22 @@ device_short :: proc "contextless" (name: string) -> string {
 	return name
 }
 
-// A quiet text button that opens a page; x is its right edge minus 12.
+// A tab: quiet text that opens a page; x is its left edge plus 12.
 @(private)
 nav_link :: proc(ui: ^Ui, id: u32, x, cy: f32, text: string, page: ^Page, to: Page) {
 	th := &ui.th
 	w := nav_width(ui, text)
 	r := Rect{x - 12, cy - 14, w, 28}
 	it := interact(ui, id, r)
-	if it.hover do fill_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, it.held ? th.ctrl_press : th.ctrl_hover)
-	label(ui, &ui.f.body, x, cy, text, it.hover ? th.text : th.sub)
+	here := page^ == to
+	if here {
+		// The current tab: a surface like the cards, with an edge so it shows in light too.
+		fill_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, th.dark ? th.ctrl : th.card)
+		stroke_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, max(1, ui.s), mix(th.bg, th.text, th.dark ? 0.14 : 0.12))
+	} else if it.hover {
+		fill_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, it.held ? th.ctrl_press : th.ctrl_hover)
+	}
+	label(ui, &ui.f.body, x, cy, text, it.hover || here ? th.text : th.sub)
 	if it.clicked do page^ = to
 }
 
@@ -402,7 +426,7 @@ switch_row :: proc(ui: ^Ui, id: Ctl, RX, RW, cy: f32, name: string, v: ^bool, li
 }
 
 @(private)
-row_slider :: proc(ui: ^Ui, id: Ctl, RX, RW, cy: f32, v: ^f32, lo, hi, step: f32, unit: string, enabled := true, display_mul: f32 = 1) -> bool {
+row_slider :: proc(ui: ^Ui, id: Ctl, RX, RW, cy: f32, v: ^f32, lo, hi, step: f32, unit: string, enabled := true, display_mul: f32 = 1, note := "") -> bool {
 	th := &ui.th
 	x0 := RX + ROW_SLIDER_X
 	changed := slider(ui, u32(id), {x0, cy - 12, RX + RW - ROW_SLIDER_R - x0, 24}, v, lo, hi, step, enabled)
@@ -415,7 +439,32 @@ row_slider :: proc(ui: ^Ui, id: Ctl, RX, RW, cy: f32, v: ^f32, lo, hi, step: f32
 	txt: [40]u8
 	n := copy(txt[:], num_text(num[:], v^ * display_mul, step * display_mul < 1 ? 1 : 0))
 	n += copy(txt[n:], unit)
-	label(ui, &ui.f.body, RX + RW - ROW_VALUE_R, cy, string(txt[:n]), enabled ? th.sub : th.disabled, .Right)
+	if len(note) > 0 {
+		label(ui, &ui.f.body, RX + RW - ROW_VALUE_R, cy, note, th.amber, .Right) // in place of the value
+	} else {
+		label(ui, &ui.f.body, RX + RW - ROW_VALUE_R, cy, string(txt[:n]), enabled && !ui.quiet ? th.sub : th.disabled, .Right)
+	}
+	return changed
+}
+
+// The EQ on its own page, so the graph has room: high-pass, the selected band, the graph.
+@(private)
+page_eq :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool {
+	th := &ui.th
+	pr := m.params
+	changed := false
+	y: f32 = HEADER
+	card(ui, {RX, y, RW, CONTENT_BOTTOM - y})
+	cy := y + 26
+	changed |= switch_row(ui, .Highpass_On, RX, RW, cy, "High-pass", &pr.highpass_on)
+	changed |= row_slider(ui, .Highpass_Hz, RX, RW, cy, &pr.highpass_hz, 20, 300, 5, " Hz", pr.highpass_on)
+	fill_rect(ui.c, S(ui, {RX + 16, cy + 20, RW - 32, 1}), th.card_line)
+	cy += 40
+	if pr.eq[p.eq_sel].kind == .Off do for b, i in pr.eq do if b.kind != .Off { p.eq_sel = i; break }
+	eq_readout(ui, RX + 16, cy, pr.eq[p.eq_sel], p.eq_sel)
+	graph := Rect{RX + 16, cy + 20, RW - 32, CONTENT_BOTTOM - 36 - (cy + 20)}
+	changed |= eq_graph(ui, graph, pr, &p.eq_sel)
+	label(ui, &ui.f.caption, RX + 16, CONTENT_BOTTOM - 18, "Drag a point to move it, scroll to change width, double-click to reset", th.sub, .Left, RW - 32)
 	return changed
 }
 
@@ -424,49 +473,38 @@ page_advanced :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool 
 	th := &ui.th
 	pr := m.params
 	changed := false
-	if back_header(ui, u32(Ctl.Back), RX, HEADER + 16, "Advanced") do p.page = .Main
-
-	// The dynamics card is pinned to the bottom; the EQ card takes what's left above it.
-	ROW  :: 28
-	HEAD :: 28
-	dyn_h: f32 = 2 * HEAD + 6 * ROW + 8
-	dyn_y := CONTENT_BOTTOM - dyn_h
-	y: f32 = HEADER + 40
-	eq_h := dyn_y - 8 - y
-	card(ui, {RX, y, RW, eq_h})
-	cy := y + 18
-	changed |= switch_row(ui, .Highpass_On, RX, RW, cy, "High-pass", &pr.highpass_on)
-	changed |= row_slider(ui, .Highpass_Hz, RX, RW, cy, &pr.highpass_hz, 20, 300, 5, " Hz", pr.highpass_on)
-	graph := Rect{RX + 16, y + 38, RW - 32, eq_h - 38 - 30}
-	if pr.eq[p.eq_sel].kind == .Off do for b, i in pr.eq do if b.kind != .Off { p.eq_sel = i; break }
-	changed |= eq_graph(ui, graph, pr, &p.eq_sel)
-	eq_readout(ui, RX + 16, graph.y + graph.h + 15, pr.eq[p.eq_sel], p.eq_sel)
-
-	// Gate detail, then compressor detail, each under a small heading.
-	card(ui, {RX, dyn_y, RW, dyn_h})
-	section :: proc(ui: ^Ui, RX, cy: f32, name: string, on: bool) { label(ui, &ui.f.strong, RX + 16, cy, name, on ? ui.th.text : ui.th.faint) }
-	cy = dyn_y + 4 + HEAD / 2
-	section(ui, RX, cy, "Gate", pr.gate_on)
-	label(ui, &ui.f.caption, RX + RW - 16 - 32 - 10, cy, "Voice detection", th.sub, .Right)
-	if toggle(ui, u32(Ctl.Gate_Voice), RX + RW - 16 - 32, cy, &pr.gate_voice) {
+	
+	// Gate detail, then compressor detail, each its own card, on the main page's row pitch.
+	ROW  :: 40
+	HEAD :: 34
+	line :: proc(ui: ^Ui, RX, RW, y: f32) { fill_rect(ui.c, S(ui, {RX + 16, y, RW - 32, 1}), ui.th.card_line) }
+	y: f32 = HEADER
+	gate_h: f32 = HEAD + 3 * ROW + 6
+	card(ui, {RX, y, RW, gate_h})
+	label(ui, &ui.f.strong, RX + 16, y + 20, "Gate", pr.gate_on ? th.sub : th.faint)
+	cy := y + HEAD + ROW / 2
+	if switch_row(ui, .Gate_Voice, RX, RW, cy, "Voice detection", &pr.gate_voice, pr.gate_on) {
 		changed = true
 		if pr.gate_voice do p.ns_suspended = false
 	}
-	cy += HEAD / 2 + ROW / 2
-	changed |= slider_row(ui, .Voice_Thresh, RX, RW, cy, "Strictness", &pr.gate_voice_thresh, 0.05, 0.95, 0.05, "%", pr.gate_on && pr.gate_voice, 100); cy += ROW
+	line(ui, RX, RW, cy + ROW / 2); cy += ROW
+	changed |= slider_row(ui, .Voice_Thresh, RX, RW, cy, "Strictness", &pr.gate_voice_thresh, 0.05, 0.95, 0.05, "%", pr.gate_on && pr.gate_voice, 100)
+	line(ui, RX, RW, cy + ROW / 2); cy += ROW
 	changed |= slider_row(ui, .Gate_Release, RX, RW, cy, "Release", &pr.gate_release_ms, 10, 1000, 10, " ms", pr.gate_on)
-	cy += ROW / 2
-	fill_rect(ui.c, S(ui, {RX + 16, cy, RW - 32, 1}), th.card_line)
-	cy += HEAD / 2
-	section(ui, RX, cy, "Compressor", pr.comp_on)
-	cy += HEAD / 2 + ROW / 2
-	changed |= slider_row(ui, .Ratio, RX, RW, cy, "Ratio", &pr.comp_ratio, 1, 10, 0.1, ":1", pr.comp_on); cy += ROW
-	changed |= slider_row(ui, .Makeup, RX, RW, cy, "Makeup", &pr.comp_makeup_db, 0, 24, 0.5, " dB", pr.comp_on); cy += ROW
-	changed |= slider_row(ui, .Comp_Attack, RX, RW, cy, "Attack", &pr.comp_attack_ms, 0.5, 100, 0.5, " ms", pr.comp_on); cy += ROW
+
+	comp_y := y + gate_h + 8
+	card(ui, {RX, comp_y, RW, HEAD + 4 * ROW + 6})
+	label(ui, &ui.f.strong, RX + 16, comp_y + 20, "Compressor", pr.comp_on ? th.sub : th.faint)
+	cy = comp_y + HEAD + ROW / 2
+	changed |= slider_row(ui, .Ratio, RX, RW, cy, "Ratio", &pr.comp_ratio, 1, 10, 0.1, ":1", pr.comp_on)
+	line(ui, RX, RW, cy + ROW / 2); cy += ROW
+	changed |= slider_row(ui, .Makeup, RX, RW, cy, "Makeup gain", &pr.comp_makeup_db, 0, 24, 0.5, " dB", pr.comp_on)
+	line(ui, RX, RW, cy + ROW / 2); cy += ROW
+	changed |= slider_row(ui, .Comp_Attack, RX, RW, cy, "Attack", &pr.comp_attack_ms, 0.5, 100, 0.5, " ms", pr.comp_on)
+	line(ui, RX, RW, cy + ROW / 2); cy += ROW
 	changed |= slider_row(ui, .Comp_Release, RX, RW, cy, "Release", &pr.comp_release_ms, 10, 1000, 10, " ms", pr.comp_on)
 	return changed
 }
-
 // Label | slider | value, one row centered on cy.
 @(private)
 slider_row :: proc(ui: ^Ui, id: Ctl, RX, RW, cy: f32, name: string, v: ^f32, lo, hi, step: f32, unit: string, enabled := true, display_mul: f32 = 1) -> bool {
@@ -483,23 +521,23 @@ meter :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (changed: bool) {
 
 	// No card: the meter sits on the window, so the controls are the only surfaces.
 	cr := meter_card()
-	IN_X :: f32(16 + 34); BAR_W :: f32(18)
-	GR_X :: IN_X + BAR_W + 8; GR_W :: f32(6)
-	OUT_X :: GR_X + GR_W + 8
-	PILL_X :: OUT_X + BAR_W + 6
+	IN_X :: f32(16 + 26); BAR_W :: f32(18)
+	GR_X :: IN_X + BAR_W + 11; GR_W :: f32(6)
+	OUT_X :: GR_X + GR_W + 11
+	PILL_X :: OUT_X + BAR_W + 4
 	top, bot := cr.y + 22, cr.y + cr.h - 20
 
 	// Peak readouts over each bar: red once a peak reaches 0 dB.
 	peak_label :: proc(ui: ^Ui, cx, y, db: f32) {
 		num: [8]u8
-		text := db <= METER_DB_MIN + 0.5 ? "" : num_text(num[:], db, 0)
-		label(ui, &ui.f.small_strong, cx, y, text, db >= -0.5 ? ui.th.red : ui.th.sub, .Center)
+		text := db <= METER_DB_MIN + 0.5 ? "−∞" : num_text(num[:], db, 0) // silence, so the row never empties
+		label(ui, &ui.f.caption, cx, y, text, db >= -0.5 ? ui.th.red : ui.th.text, .Center)
 	}
 	ny := cr.y + 6 // caps line up with the surface top
 	peak_label(ui, IN_X + BAR_W / 2, ny, p.peak_db)
 	peak_label(ui, OUT_X + BAR_W / 2, ny, p.out_peak_db)
 	gr_num: [8]u8
-	label(ui, &ui.f.small_strong, GR_X + GR_W / 2, ny, p.gr_db >= 0.5 ? num_text(gr_num[:], -p.gr_db, 0) : "", th.sub, .Center)
+	label(ui, &ui.f.caption, GR_X + GR_W / 2, ny, p.gr_db >= 0.5 ? num_text(gr_num[:], p.gr_db, 0) : "0", th.faint, .Center) // a different kind of number, so a quieter tone // reduction, so a positive amount
 
 	// Voice indicator for the voice gate: RNNoise thinks you're talking.
 	if p.vad >= 0 && pr.gate_voice && pr.gate_on {
@@ -511,13 +549,12 @@ meter :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (changed: bool) {
 	for db := f32(0); db >= METER_DB_MIN; db -= 10 {
 		num: [8]u8
 		y := ydb(top, bot, db)
-		label(ui, &ui.f.small, IN_X - 10, y, num_text(num[:], -db, 0), th.sub, .Right) // the scale is all below 0, so no signs
-		fill_rect(ui.c, S(ui, {IN_X - 6, y - 0.5, 3, 1}), th.faint)
+		label(ui, &ui.f.small, IN_X - 6, y, num_text(num[:], db, 0), th.sub, .Right)
 	}
 
 	// Two tones: lit above the gate threshold, dim below it (the gate holds that back).
 	gate_db := pr.gate_on && !pr.bypass ? pr.gate_thresh_db : METER_DB_MIN
-	lit := mix(th.meter_bg, th.text, th.dark ? 0.68 : 0.5)
+	lit := mix(th.meter_bg, th.text, th.dark ? 0.68 : 0.72)
 	seg_bar(ui, IN_X, BAR_W, top, bot, p.in_db, p.peak_db, gate_db, lit)
 	seg_bar(ui, OUT_X, BAR_W, top, bot, p.out_db, p.out_peak_db, METER_DB_MIN, lit)
 	gr_bar(ui, GR_X, GR_W, top, bot, p.gr_db)
@@ -529,9 +566,8 @@ meter :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (changed: bool) {
 
 	lg := cr.y + cr.h - 6 // baseline on the surface bottom
 	label(ui, &ui.f.small_strong, IN_X + BAR_W / 2, lg, "IN", th.sub, .Center)
-	out_text, out_ink := "OUT", th.sub
-	if panel_out_muted(m) do out_ink = th.red
-	label(ui, &ui.f.small_strong, OUT_X + BAR_W / 2, lg, out_text, out_ink, .Center)
+	label(ui, &ui.f.small_strong, GR_X + GR_W / 2, lg, "GR", th.sub, .Center)
+	label(ui, &ui.f.small_strong, OUT_X + BAR_W / 2, lg, "OUT", m.muted ? th.red : th.sub, .Center)
 	return
 }
 
@@ -585,16 +621,18 @@ threshold :: proc(ui: ^Ui, id: Ctl, db: ^f32, top, bot, bx, px: f32, tag: string
 	active := it.hover || it.held || link^ == mine
 	line := on ? th.sub : th.disabled
 	thick: f32 = active ? 2 : 1
-	fill_rect(ui.c, S(ui, {bx - 4, y - thick / 2, px - bx + 4, thick}), active ? th.text : line)
+	// Across IN only, the signal it acts on; the pill sits past the other meters.
+	fill_rect(ui.c, S(ui, {bx - 4, y - thick / 2, 26, thick}), active ? th.text : line)
 	pill := Rect{px, y - PH / 2, PW, PH}
 	if active do fill_shadow(ui.c, S(ui, {pill.x, pill.y + 2, pill.w, pill.h}), PH / 2 * ui.s, 6 * ui.s, th.shadow)
 	solid := active
 	fill_rrect(ui.c, S(ui, pill), PH / 2 * ui.s, solid ? th.text : th.ctrl_hover)
+	if !solid && !th.dark do stroke_rrect(ui.c, S(ui, pill), PH / 2 * ui.s, max(1, ui.s), mix(th.bg, th.text, 0.15)) // pale on pale needs an edge
 	ink := solid ? th.on_accent : (on ? th.text : th.faint)
 	label(ui, &ui.f.small_strong, px + 8, y, tag, with_alpha(ink, 0.6))
 	num: [16]u8
 	is_whole := db^ == math.floor(db^)
-	label(ui, &ui.f.small_strong, px + PW - 8, y, num_text(num[:], db^, is_whole ? 0 : 1), ink, .Right)
+	label(ui, &ui.f.small_strong, px + 42, y, num_text(num[:], db^, is_whole ? 0 : 1), ink) // values start on one x in both pills
 	return changed
 }
 
@@ -671,6 +709,8 @@ drop_negative_zero :: #force_inline proc "contextless" (v: f32) -> f32 {
 	return v == 0 ? 0 : v
 }
 
+@(private) GR_DB_MAX :: f32(24)
+
 @(private)
 gr_bar :: proc(ui: ^Ui, x, w, top, bot, gr_db: f32) {
 	th := &ui.th
@@ -679,7 +719,7 @@ gr_bar :: proc(ui: ^Ui, x, w, top, bot, gr_db: f32) {
 	pitch := max(math.round(4 * s), 3)
 	gap   := max(math.round(s), 1)
 	x0, x1 := math.round(x * s), math.round((x + w) * s)
-	depth := top * s + (bot - top) * s * clamp(gr_db / -METER_DB_MIN, 0, 1)
+	depth := top * s + (bot - top) * s * clamp(gr_db / GR_DB_MAX, 0, 1) // its own scale: a voice rarely needs more
 	for y0 := math.round(top * s); y0 + pitch - gap < depth; y0 += pitch {
 		fill_rect(ui.c, {x0, y0, x1 - x0, pitch - gap}, th.sub)
 	}

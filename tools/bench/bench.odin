@@ -148,7 +148,7 @@ Stage :: struct {
 }
 
 CAPTURE  := []string{"Default", "Microphone (USB Audio Device — Yeti Stereo Microphone)", "Headset Microphone (Arctis 7)", "Line In (Realtek(R) Audio)"}
-PLAYBACK := []string{"VB-Cable (auto)", "CABLE Input (VB-Audio Virtual Cable)", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}
+PLAYBACK := []string{"Auto (VB-Cable)", "CABLE Input (VB-Audio Virtual Cable)", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}
 MONITOR  := []string{"Default output", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}
 
 stage_make :: proc(st: ^Stage, scale: f32, dark: bool, page: ui.Page, popup: ui.Popup) {

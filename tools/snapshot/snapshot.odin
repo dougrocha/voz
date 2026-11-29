@@ -30,15 +30,17 @@ main :: proc() {
 		{"main-light", false, .Main, .None, {-1, -1}, 0, false, false, false},
 		{"main-muted-dark", true, .Main, .None, {-1, -1}, 0, false, true, false},
 		{"advanced-dark", true, .Advanced, .None, {-1, -1}, 0, false, false, false},
-		{"popup-light", false, .Main, .Playback, {400, 168}, 0, false, false, false},
-		{"popup-dark", true, .Main, .Capture, {400, 128}, 0, false, false, false},
+		{"eq-dark", true, .EQ, .None, {-1, -1}, 0, false, false, false},
+		{"eq-light", false, .EQ, .None, {-1, -1}, 0, false, false, false},
+		{"popup-light", false, .Main, .Playback, {400, 196}, 0, false, false, false},
+		{"popup-dark", true, .Main, .Capture, {400, 156}, 0, false, false, false},
 		{"monitor-dark", true, .Main, .None, {-1, -1}, 1, false, false, false},
 		{"monitor-light", false, .Main, .None, {-1, -1}, 1, false, false, false},
 		{"monitor-warn-dark", true, .Main, .None, {-1, -1}, 2, false, false, false},
-		{"monitor-popup-dark", true, .Main, .Monitor, {420, 210}, 1, false, false, false},
+		{"monitor-popup-dark", true, .Main, .Monitor, {420, 238}, 1, false, false, false},
 		{"bypass-hover-light", false, .Main, .None, {420, 22}, 0, false, false, false},
 		{"bypassed-dark", true, .Main, .None, {-1, -1}, 0, false, false, false},
-		{"link-hover-dark", true, .Main, .None, {300, 324}, 0, false, false, false},
+		{"link-hover-dark", true, .Main, .None, {300, 380}, 0, false, false, false},
 		{"shortcuts-empty-dark", true, .Shortcuts, .None, {-1, -1}, 0, false, false, false},
 		{"shortcuts-dark", true, .Shortcuts, .None, {400, 236}, 0, true, false, false},
 		{"shortcuts-light", false, .Shortcuts, .None, {-1, -1}, 0, true, false, false},
@@ -62,13 +64,14 @@ main :: proc() {
 
 		params := dsp.params_default()
 		params.bypass = shot.name == "bypassed-dark"
-		capture := []string{"Default", "Microphone (Yeti Stereo Microphone)", "Headset Microphone (Arctis 7)", "Line In (Realtek(R) Audio)"}
-		playback := []string{"VB-Cable (auto)", "CABLE Input (VB-Audio Virtual Cable)", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}
+		capture := []string{"Default (Yeti Stereo Microphone)", "Microphone (Yeti Stereo Microphone)", "Headset Microphone (Arctis 7)", "Line In (Realtek(R) Audio)"}
+		playback := []string{"Auto (VB-Cable)", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}
 		model := ui.Panel_Model{
 			params = &params, capture = capture, playback = playback,
 			capture_sel = 1, playback_sel = 0,
 			status = "Sending to VB-Cable", status_kind = .Ok,
 			muted = shot.muted,
+			autostart_allowed = true, // as shipped
 		}
 		if shot.shortcuts {
 			model.hotkeys[.Toggle_Bypass] = {{.Ctrl, .Shift}, .B}
@@ -79,18 +82,20 @@ main :: proc() {
 		}
 		if shot.capturing {
 			panel.capturing, panel.capture_action = true, .Push_To_Talk
-			u.mods = {.Ctrl, .Shift}
-			panel.capture_refused = !shot.dark // light: after a bare letter was refused
+			panel.capture_refused = !shot.dark // light: just after a bare letter was refused
+			u.mods = shot.dark ? {.Ctrl, .Shift} : {}
 		}
 		mon_on := shot.mon != 0
 		mon_db := dsp.MONITOR_DB_DEFAULT
 		model.monitor = {
 			on = &mon_on, volume_db = &mon_db,
-			devices = []string{"Default", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}, sel = 2,
+			devices = []string{"Default (Arctis 7 Game)", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}, sel = 2,
 		}
 		switch shot.mon {
 		case 1: model.monitor.status = "On"
-		case 2: model.monitor.status, model.monitor.status_kind = "Monitor is VB-Cable: calls would hear it.", .Warn
+		case 2:
+			model.monitor.status, model.monitor.status_kind = "Monitor is VB-Cable, so calls hear it", .Warn
+			model.monitor.devices[0], model.monitor.sel = "Default (VB-Cable)", 0
 		}
 		// Settle the meter on a talking level.
 		for i in 0 ..< 40 {

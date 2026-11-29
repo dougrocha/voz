@@ -30,7 +30,7 @@ Rig :: struct {
 }
 
 RIG_CAPTURE  := []string{"Default", "Microphone (USB Audio Device — Yeti Stereo Microphone)", "Headset Microphone (Arctis 7)", "Line In (Realtek(R) Audio)"}
-RIG_PLAYBACK := []string{"VB-Cable (auto)", "CABLE Input (VB-Audio Virtual Cable)", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}
+RIG_PLAYBACK := []string{"Auto (VB-Cable)", "CABLE Input (VB-Audio Virtual Cable)", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}
 RIG_MONITOR  := []string{"Default output", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}
 
 rig_make :: proc(r: ^Rig, scale: f32) {

@@ -49,7 +49,7 @@ fonts_init :: proc(f: ^Fonts, s: f32) {
 	font_init(&f.caption,      3, FONT_REGULAR,  12 * s)
 	font_init(&f.small,        4, FONT_REGULAR,  10.5 * s)
 	font_init(&f.small_strong, 5, FONT_SEMIBOLD, 10.5 * s)
-	font_init(&f.title,        6, FONT_SEMIBOLD, 15 * s)
+	font_init(&f.title,        6, FONT_SEMIBOLD, 16 * s)
 }
 
 @(private)

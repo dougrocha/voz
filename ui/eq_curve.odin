@@ -26,7 +26,7 @@ Eq_Curve :: struct {
 }
 
 @(private, rodata) BAND_NUMS := [dsp.EQ_BANDS]string{"1", "2", "3", "4"}
-@(private, rodata) DECADE_LABELS := [3]string{"100", "1k", "10k"}
+@(private, rodata) DECADE_LABELS := [3]string{"100 Hz", "1 kHz", "10 kHz"}
 
 @(private)
 freq_x :: proc "contextless" (r: Rect, f: f32) -> f32 {
@@ -95,8 +95,9 @@ eq_graph :: proc(ui: ^Ui, r: Rect, pr: ^dsp.Params, sel: ^int) -> (changed: bool
 	for db in ([?]f32{-6, 6}) do fill_rect(ui.c, {p.x, math.round(gain_y(r, db) * s), p.w, 1}, grid)
 	y0 := math.round(gain_y(r, 0) * s)
 	fill_rect(ui.c, {p.x, y0, p.w, 1}, major)
-	label(ui, &ui.f.small, r.x + 6, gain_y(r, 6) - 7, "+6", th.sub)
+	label(ui, &ui.f.small, r.x + 6, gain_y(r, 6) - 7, "+6 dB", th.sub)
 	label(ui, &ui.f.small, r.x + 6, gain_y(r, -6) + 7, "−6", th.sub)
+	label(ui, &ui.f.small, r.x + 6, y0 / s - 7, "0", th.sub)
 
 	// The curve: one response sample per physical column, filled toward 0 dB, then stroked.
 	// The heights are kept from frame to frame: they only change with the bands, the high-pass
@@ -128,7 +129,8 @@ eq_graph :: proc(ui: ^Ui, r: Rect, pr: ^dsp.Params, sel: ^int) -> (changed: bool
 		}
 		col += 1
 		fill_rect(ui.c, {x, min(y, y0), 1, abs(y - y0)}, fill_col)
-		if x > p.x do stroke_line(ui.c, px, py, x + 0.5, y, 2 * s, th.accent)
+		// Where the high-pass has the curve below the floor, leave it off rather than draw along the edge.
+		if x > p.x && (py < bot - 0.5 || y < bot - 0.5) do stroke_line(ui.c, px, py, x + 0.5, y, 2 * s, th.accent)
 		px, py = x + 0.5, y
 	}
 	if !fresh {
@@ -141,19 +143,25 @@ eq_graph :: proc(ui: ^Ui, r: Rect, pr: ^dsp.Params, sel: ^int) -> (changed: bool
 		if b.kind == .Off do continue
 		cx, cy := freq_x(r, b.freq_hz) * s, gain_y(r, b.gain_db) * s
 		active := i == sel^
+		// The selected band is solid; the others are rings.
 		fill_circle(ui.c, cx, cy, (NODE_R + 1.5) * s, th.meter_bg)
-		fill_circle(ui.c, cx, cy, NODE_R * s, active ? th.accent : th.ctrl_hover)
+		fill_circle(ui.c, cx, cy, NODE_R * s, th.accent)
+		if !active do fill_circle(ui.c, cx, cy, (NODE_R - 1.5) * s, th.meter_bg)
 		label(ui, &ui.f.small_strong, cx / s, cy / s, BAND_NUMS[i], active ? th.on_accent : th.text, .Center)
 	}
 	return
 }
 
-// The selected band as fixed columns, so nothing jumps while you drag: number, type, freq, gain, Q.
+// The selected band as four label and value pairs on fixed columns, so nothing jumps while you
+// drag. The type is set in the config, so it reads as part of the band's name.
 eq_readout :: proc(ui: ^Ui, x, cy: f32, b: dsp.EQ_Band, index: int) {
 	th := &ui.th
 	num: [24]u8
 	field: [32]u8
-	label(ui, &ui.f.caption, x, cy, BAND_NUMS[index], th.faint)
+	pair :: proc(ui: ^Ui, x, cy: f32, name, value: string) {
+		label(ui, &ui.f.caption, x, cy, name, ui.th.faint)
+		label(ui, &ui.f.caption, x + 40, cy, value, ui.th.text)
+	}
 	kind := "Off"
 	switch b.kind {
 	case .Peaking:    kind = "Peak"
@@ -161,7 +169,8 @@ eq_readout :: proc(ui: ^Ui, x, cy: f32, b: dsp.EQ_Band, index: int) {
 	case .High_Shelf: kind = "High shelf"
 	case .Off:
 	}
-	label(ui, &ui.f.caption, x + 20, cy, kind, th.text)
+	pair(ui, x, cy, "Band", BAND_NUMS[index])
+	label(ui, &ui.f.caption, x + 52, cy, kind, th.text)
 
 	hz := b.freq_hz
 	n := 0
@@ -172,18 +181,16 @@ eq_readout :: proc(ui: ^Ui, x, cy: f32, b: dsp.EQ_Band, index: int) {
 		n += copy(field[n:], num_text(num[:], hz, 0))
 		n += copy(field[n:], " Hz")
 	}
-	label(ui, &ui.f.caption, x + 150, cy, string(field[:n]), th.text, .Right)
+	pair(ui, x + 128, cy, "Freq", string(field[:n]))
 
 	n = 0
 	if b.gain_db > 0 do n += copy(field[n:], "+")
 	n += copy(field[n:], num_text(num[:], b.gain_db, 1))
 	n += copy(field[n:], " dB")
-	label(ui, &ui.f.caption, x + 230, cy, string(field[:n]), th.text, .Right)
+	pair(ui, x + 228, cy, "Gain", string(field[:n]))
 
-	label(ui, &ui.f.caption, x + 262, cy, b.kind == .Peaking ? "Width" : "Slope", th.faint)
-	label(ui, &ui.f.caption, x + 300, cy, num_text(num[:], b.q, b.kind == .Peaking ? 1 : 2), th.text)
+	pair(ui, x + 328, cy, b.kind == .Peaking ? "Width" : "Slope", num_text(num[:], b.q, b.kind == .Peaking ? 1 : 2))
 }
-
 // Position of f along the graph's log axis, 0..1.
 log_pos :: proc "contextless" (f: f32) -> f32 {
 	return math.ln(f / EQ_F_MIN) / math.ln(EQ_F_MAX / EQ_F_MIN)

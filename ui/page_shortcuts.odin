@@ -14,7 +14,6 @@ ACTION_TEXT := [config.Hotkey_Action]string{
 @(private)
 page_shortcuts :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, res: ^Panel_Result) {
 	th := &ui.th
-	if back_header(ui, u32(Ctl.Back), RX, HEADER + 16, "Settings") do p.page = .Main
 
 	if p.capturing && ui.key != .None {
 		hk := config.Hotkey{mods = ui.mods, key = ui.key}
@@ -33,14 +32,14 @@ page_shortcuts :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, res: ^P
 		}
 	}
 
-	y: f32 = HEADER + 40
+	y: f32 = HEADER
 
-	ROW :: 44
+	ROW  :: 40
+	HEAD :: 36
 	rows_h := f32(len(config.Hotkey_Action)) * ROW
-	// One surface: shortcuts, then how voz starts and closes (Start with Windows only in release builds).
-	app_rows: f32 = m.autostart_allowed ? 2 : 1
-	card(ui, {RX, y, RW, rows_h + app_rows * ROW + 12})
-	ry := y + 6
+	card(ui, {RX, y, RW, HEAD + rows_h + 6})
+	label(ui, &ui.f.strong, RX + 16, y + HEAD / 2 + 2, "Shortcuts", th.sub)
+	ry := y + HEAD
 	in_row := false
 	for action in config.Hotkey_Action {
 		row := Rect{RX + 6, ry, RW - 12, ROW}
@@ -63,31 +62,39 @@ page_shortcuts :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, res: ^P
 		label(ui, &ui.f.body, RX + 16, cy, ACTION_TEXT[action], th.text)
 
 		buf: [64]u8
-		text: string
-		ink, line := th.text, th.card_line
+		text, tail: string
+		ink, line := th.text, mix(th.card, th.text, 0.18) // an outline, like the header buttons
 		switch {
 		case this:
 			text = hotkey_text({mods = ui.mods}, buf[:], true)
-			ink, line = th.accent, th.accent
+			if ui.mods != {} do tail = "key" // the part still to come, dimmed
+			ink, line = th.accent, th.accent // focus; a refusal shows in the hint
 		case hk.key == .None:
 			text, ink = "Not set", th.sub
 		case:
 			text = hotkey_text(hk, buf[:])
-			if taken do line = th.amber
+			if taken do ink, line = th.sub, th.amber // amber only for a conflict
 		}
 		// Always a key cap, so every row looks clickable; notes sit left of it.
-		kw := keycap(ui, RX + RW - 16, cy, text, ink, line)
-		note, note_ink := "", th.faint
+		if !this && !taken && it.hover do line = mix(th.card, th.text, 0.32)
+		kw := keycap(ui, RX + RW - 16, cy, text, ink, line, tail)
+		note, note_ink := "", th.sub
 		switch {
-		case this && p.capture_refused: note, note_ink = ui.mods == {} ? "Add Ctrl, Alt or Win" : "Press a key", th.amber
+		case this && p.capture_refused: note, note_ink = "Letters need Ctrl, Alt or Win", th.amber
 		case this:                     note = "Esc cancels, Backspace clears"
-		case taken:                    note, note_ink = "Taken by another app", th.amber
+		case taken:                    note, note_ink = "In use by another app", th.amber
 		}
 		if len(note) > 0 do label(ui, &ui.f.caption, RX + RW - 16 - kw - 12, cy, note, note_ink, .Right)
+		if action != config.Hotkey_Action(len(config.Hotkey_Action) - 1) do fill_rect(ui.c, S(ui, {RX + 16, ry + ROW, RW - 32, 1}), th.card_line)
 		ry += ROW
 	}
 	if p.capturing && ui.pressed && !in_row do p.capturing = false // a click elsewhere cancels
-	fill_rect(ui.c, S(ui, {RX, ry, RW, 1}), th.card_line)
+	// How voz starts and closes (Start with Windows only in release builds).
+	gy := ry + 6 + 8
+	app_rows: f32 = m.autostart_allowed ? 2 : 1
+	card(ui, {RX, gy, RW, HEAD + app_rows * ROW})
+	label(ui, &ui.f.strong, RX + 16, gy + HEAD / 2 + 2, "General", th.sub)
+	ry = gy + HEAD - 4
 	if m.autostart_allowed do fill_rect(ui.c, S(ui, {RX + 16, ry + ROW, RW - 32, 1}), th.card_line)
 	cy := ry + ROW / 2
 	tray := m.close_to_tray
@@ -101,13 +108,18 @@ page_shortcuts :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, res: ^P
 
 // A key cap right-aligned at x.
 @(private)
-keycap :: proc(ui: ^Ui, x, cy: f32, text: string, ink, line: Color) -> (w: f32) {
+keycap :: proc(ui: ^Ui, x, cy: f32, text: string, ink, line: Color, tail := "") -> (w: f32) {
 	th := &ui.th
-	w = max(text_width(ui.gc, &ui.f.body, text) / ui.s + 28, 104)
+	tw := text_width(ui.gc, &ui.f.body, text) / ui.s
+	tlw := text_width(ui.gc, &ui.f.body, tail) / ui.s
+	w = max(tw + tlw + 28, 128)
 	r := S(ui, {x - w, cy - 15, w, 30})
 	fill_rrect(ui.c, r, CTRL_RADIUS * ui.s, th.ctrl)
 	stroke_rrect(ui.c, r, CTRL_RADIUS * ui.s, max(1, ui.s), line)
-	label(ui, &ui.f.body, x - w / 2, cy, text, ink, .Center)
+	if line == th.accent do stroke_rrect(ui.c, rect_inset(r, ui.s), CTRL_RADIUS * ui.s, max(1, ui.s), line) // capturing: 2 px, so focus wins
+	x0 := x - w / 2 - (tw + tlw) / 2
+	label(ui, &ui.f.body, x0, cy, text, ink)
+	if len(tail) > 0 do label(ui, &ui.f.body, x0 + tw, cy, tail, th.faint)
 	return
 }
 

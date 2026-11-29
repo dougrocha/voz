@@ -37,8 +37,8 @@ theme_make :: proc "contextless" (dark: bool) -> Theme {
 			dark = true,
 			bg = rgb(14, 15, 18), card = rgb(23, 25, 29), card_line = rgb(31, 34, 39),
 			ctrl = rgb(35, 38, 44), ctrl_hover = rgb(43, 47, 54), ctrl_press = rgb(30, 33, 38),
-			popup = rgb(30, 33, 38), popup_line = rgb(60, 64, 72),
-			text = rgb(237, 238, 240), sub = rgb(160, 165, 174), faint = rgb(107, 112, 122), disabled = rgb(92, 96, 105),
+			popup = rgb(52, 55, 64), popup_line = rgb(92, 97, 108),
+			text = rgb(237, 238, 240), sub = rgb(160, 165, 174), faint = rgb(107, 112, 122), disabled = rgb(100, 104, 113),
 			accent = rgb(228, 229, 226), accent_hover = rgb(250, 250, 248), on_accent = rgb(17, 18, 21),
 			knob = rgb(242, 242, 245), track = rgb(44, 48, 55),
 			meter_bg = rgb(11, 12, 14),
@@ -52,7 +52,7 @@ theme_make :: proc "contextless" (dark: bool) -> Theme {
 		bg = rgb(240, 240, 243), card = rgb(255, 255, 255), card_line = rgb(228, 229, 234),
 		ctrl = rgb(238, 239, 242), ctrl_hover = rgb(229, 230, 235), ctrl_press = rgb(221, 222, 228),
 		popup = rgb(255, 255, 255), popup_line = rgb(225, 227, 232),
-		text = rgb(22, 23, 26), sub = rgb(92, 97, 107), faint = rgb(142, 147, 156), disabled = rgb(184, 188, 196),
+		text = rgb(22, 23, 26), sub = rgb(92, 97, 107), faint = rgb(142, 147, 156), disabled = rgb(160, 164, 172),
 		accent = rgb(46, 47, 52), accent_hover = rgb(70, 72, 78), on_accent = rgb(255, 255, 255),
 		knob = rgb(255, 255, 255), track = rgb(222, 224, 229),
 		meter_bg = rgb(236, 237, 240),
@@ -92,6 +92,7 @@ Ui :: struct {
 
 	active:   u32,  // widget holding the mouse
 	blocked:  bool, // a popup owns input; base widgets don't react
+	quiet:    bool, // draw controls subdued (bypassed) while they still respond
 	cursor:   Cursor,
 
 	eq_curve: Eq_Curve, // the EQ graph's curve, kept between frames
@@ -156,13 +157,21 @@ slider :: proc(ui: ^Ui, id: u32, r: Rect, v: ^f32, lo, hi, step: f32, enabled :=
 
 	t := clamp((v^ - lo) / (hi - lo), 0, 1)
 	tx := x0 + (x1 - x0) * t
-	fill := enabled ? (it.hover || it.held ? th.accent_hover : th.accent) : th.disabled
+	fill := enabled && !ui.quiet ? (it.hover || it.held ? th.accent_hover : th.accent) : th.disabled
 	fill_rrect(ui.c, S(ui, {x0 - 2, cy - 2, x1 - x0 + 4, 4}), 2 * ui.s, th.track)
-	fill_rrect(ui.c, S(ui, {x0 - 2, cy - 2, tx - x0 + 2, 4}), 2 * ui.s, fill)
+	if lo == -hi {
+		// Gain: filled out from 0 dB, with a tick there, so 0 reads as nothing applied.
+		zx := x0 + (x1 - x0) * (-lo / (hi - lo))
+		fill_rect(ui.c, S(ui, {zx - 1, cy - 6, 2, 12}), th.sub)
+		fill_rrect(ui.c, S(ui, {min(zx, tx), cy - 2, abs(tx - zx), 4}), 2 * ui.s, fill)
+	} else {
+		fill_rrect(ui.c, S(ui, {x0 - 2, cy - 2, tx - x0 + 2, 4}), 2 * ui.s, fill)
+	}
 
 	rad: f32 = it.held || it.hover ? THUMB + 1 : THUMB
 	if enabled do fill_shadow(ui.c, S(ui, {tx - rad, cy - rad + 1, 2 * rad, 2 * rad}), rad * ui.s, 3 * ui.s, th.shadow)
-	fill_circle(ui.c, tx * ui.s, cy * ui.s, rad * ui.s, enabled ? th.knob : th.track)
+	if !th.dark do fill_circle(ui.c, tx * ui.s, cy * ui.s, (rad + 1) * ui.s, enabled ? mix(th.card, th.text, 0.3) : th.track) // a rim, or white on white vanishes
+	fill_circle(ui.c, tx * ui.s, cy * ui.s, rad * ui.s, enabled ? (ui.quiet ? mix(th.knob, th.card, 0.45) : th.knob) : th.track)
 	return changed
 }
 
@@ -175,12 +184,12 @@ toggle :: proc(ui: ^Ui, id: u32, x, cy: f32, v: ^bool, dim := false) -> bool {
 	pill := S(ui, {x, cy - TH / 2, TW, TH})
 	knob: f32 = it.held ? 5.5 : 6
 	if v^ {
-		on := dim ? mix(th.card, th.accent, 0.45) : (it.hover ? th.accent_hover : th.accent) // dim: still clickable, but the block is skipped
+		on := dim || ui.quiet ? mix(th.card, th.accent, 0.45) : (it.hover ? th.accent_hover : th.accent) // dim: still clickable, but the block is skipped
 		fill_rrect(ui.c, pill, TH / 2 * ui.s, on)
 		fill_circle(ui.c, (x + TW - 9) * ui.s, cy * ui.s, knob * ui.s, th.on_accent)
 	} else {
-		fill_rrect(ui.c, pill, TH / 2 * ui.s, it.hover ? th.ctrl_hover : th.ctrl)
-		stroke_rrect(ui.c, pill, TH / 2 * ui.s, max(1, ui.s), th.faint)
+		fill_rrect(ui.c, pill, TH / 2 * ui.s, th.dark ? (it.hover ? rgb(62, 66, 74) : rgb(52, 55, 62)) : (it.hover ? th.ctrl_hover : th.ctrl))
+		stroke_rrect(ui.c, pill, TH / 2 * ui.s, max(1, ui.s), th.dark ? th.sub : th.faint)
 		fill_circle(ui.c, (x + 9) * ui.s, cy * ui.s, (knob - 1) * ui.s, th.sub)
 	}
 	return it.clicked
@@ -198,8 +207,10 @@ dropdown :: proc(ui: ^Ui, id: u32, r: Rect, text: string) -> bool {
 
 back_header :: proc(ui: ^Ui, id: u32, x, cy: f32, title: string) -> bool {
 	th := &ui.th
-	it := interact(ui, id, {x, cy - 16, 32, 32})
-	if it.hover do fill_rrect(ui.c, S(ui, {x, cy - 16, 32, 32}), CTRL_RADIUS * ui.s, th.ctrl_hover)
+	// The title is part of the button, so the target isn't just the chevron.
+	hit := Rect{x, cy - 16, 40 + text_width(ui.gc, &ui.f.title, title) / ui.s + 12, 32}
+	it := interact(ui, id, hit)
+	if it.hover do fill_rrect(ui.c, S(ui, hit), CTRL_RADIUS * ui.s, th.ctrl_hover)
 	chevron_left(ui.c, (x + 16) * ui.s, cy * ui.s, 5 * ui.s, 1.6 * ui.s, th.text)
 	label(ui, &ui.f.title, x + 40, cy, title, th.text)
 	return it.clicked
@@ -271,6 +282,8 @@ list_popup :: proc(ui: ^Ui, id: u32, anchor: Rect, items: []string, sel: int, sc
 			stroke_line(ui.c, cx - k, cy, cx - k * 0.35, cy + k * 0.65, 1.5 * ui.s, th.text)
 			stroke_line(ui.c, cx - k * 0.35, cy + k * 0.65, cx + k, cy - k * 0.7, 1.5 * ui.s, th.text)
 		}
+		// The first entry follows the system; a rule sets it apart from the devices.
+		if idx == 0 && i < visible - 1 do fill_rect(ui.c, S(ui, {ir.x + 1, ir.y + ITEM, ir.w - 2, 1}), th.popup_line)
 		if it.clicked { picked = idx; close = true }
 	}
 	return

@@ -85,6 +85,7 @@ App :: struct {
 	open_capture:   config.Name, // what the engine has open right now
 	open_playback:  config.Name,
 	monitor_names:  [audio.MAX_DEVICES + 1]string,
+	default_bufs:   [2][192]u8, // "Default (Yeti)" for the capture and monitor lists
 	open_monitor:   config.Name, // the monitor device open right now, if any
 	monitor_losses: int,         // monitor streams that died since the user last acted; caps reopening
 	monitor_text:   string,      // monitor page status line
@@ -426,13 +427,13 @@ render :: proc(app: ^App, meter_tick: bool) {
 	}
 	d := &app.devices
 	playback := d.playback[:d.playback_count]
-	m.capture, m.capture_sel = name_list(app.capture_names[:], "Default", d.capture[:d.capture_count], &app.cfg.devices.capture)
-	m.playback, m.playback_sel = name_list(app.playback_names[:], "VB-Cable (auto)", playback, &app.cfg.devices.playback)
+	m.capture, m.capture_sel = name_list(app.capture_names[:], default_label(app.default_bufs[0][:], d.capture[:d.capture_count]), d.capture[:d.capture_count], &app.cfg.devices.capture)
+	m.playback, m.playback_sel = name_list(app.playback_names[:], "Auto (VB-Cable)", playback, &app.cfg.devices.playback, cable_count(playback) == 1)
 	m.monitor = {
 		on = &app.cfg.monitor.on, volume_db = &app.cfg.monitor.volume_db,
 		status = app.monitor_text, status_kind = app.monitor_kind,
 	}
-	m.monitor.devices, m.monitor.sel = name_list(app.monitor_names[:], "Default", playback, &app.cfg.monitor.device, true)
+	m.monitor.devices, m.monitor.sel = name_list(app.monitor_names[:], default_label(app.default_bufs[1][:], playback), playback, &app.cfg.monitor.device, true)
 	m.close_to_tray = !app.cfg.close_quits
 	m.start_with_windows = app.cfg.start_with_windows
 	m.autostart_allowed = config.AUTOSTART_ALLOWED
@@ -495,6 +496,26 @@ name_list :: proc(buf: []string, first: string, devs: []audio.Device_Info, saved
 	names = buf[:n]
 	want := config.name_string(saved)
 	if len(want) > 0 do for name, i in names[1:] do if name == want do sel = i + 1
+	return
+}
+
+// "Default (Yeti Stereo Microphone)": the list's first entry, naming what it follows now.
+@(private)
+default_label :: proc(buf: []u8, devs: []audio.Device_Info) -> string {
+	dev := audio.device_default(devs)
+	if dev == nil do return "Default"
+	n := copy(buf, "Default (")
+	name := audio.device_name(dev)
+	n += copy(buf[n:], audio.is_cable_input(name) ? "VB-Cable" : device_short(name))
+	if n + 1 > len(buf) do return "Default"
+	n += copy(buf[n:], ")")
+	return string(buf[:n])
+}
+
+// With one cable, "Auto (VB-Cable)" is that cable, so the list leaves out its own entry.
+@(private)
+cable_count :: proc(devs: []audio.Device_Info) -> (n: int) {
+	for &dev in devs do if audio.is_cable_input(audio.device_name(&dev)) do n += 1
 	return
 }
 
@@ -698,15 +719,15 @@ reconcile_monitor :: proc(app: ^App) {
 monitor_target :: proc(app: ^App) -> (dev: ^audio.Device_Info, why: string) {
 	mc := &app.cfg.monitor
 	if !mc.on do return nil, ""
-	if !audio.engine_running(app.engine) do return nil, "Waiting for audio."
+	if !audio.engine_running(app.engine) do return nil, "Waiting for audio"
 	d := &app.devices
 	devs := d.playback[:d.playback_count]
 	saved := config.name_string(&mc.device)
 	dev = len(saved) > 0 ? audio.device_find(devs, saved) : audio.device_default(devs)
-	if dev == nil do return nil, len(saved) > 0 ? "Not connected." : "No output device."
+	if dev == nil do return nil, len(saved) > 0 ? "Not connected" : "No output device"
 	name := audio.device_name(dev)
-	if audio.is_cable_input(name) do return nil, "Monitor is VB-Cable: calls would hear it."
-	if name == config.name_string(&app.open_playback) do return nil, "That's voz's own output."
+	if audio.is_cable_input(name) do return nil, "Monitor is VB-Cable, so calls hear it"
+	if name == config.name_string(&app.open_playback) do return nil, "That's voz's own output"
 	return dev, ""
 }
 
