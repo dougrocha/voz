@@ -2,10 +2,12 @@ package ui
 
 import stbtt "vendor:stb/truetype"
 
-// Geist is OFL; see fonts/OFL.txt.
+// IBM Plex Sans for words, Plex Mono for numbers and key names. OFL; see fonts/OFL.txt.
 
-@(private, rodata) GEIST_REGULAR  := #load("fonts/Geist-Regular.ttf")
-@(private, rodata) GEIST_SEMIBOLD := #load("fonts/Geist-SemiBold.ttf")
+@(private, rodata) PLEX_SANS          := #load("fonts/IBMPlexSans-Regular.ttf")
+@(private, rodata) PLEX_SANS_SEMIBOLD := #load("fonts/IBMPlexSans-SemiBold.ttf")
+@(private, rodata) PLEX_MONO          := #load("fonts/IBMPlexMono-Regular.ttf")
+@(private, rodata) PLEX_MONO_MEDIUM   := #load("fonts/IBMPlexMono-Medium.ttf")
 
 Font_Impl :: struct {
 	info:  stbtt.fontinfo,
@@ -14,12 +16,13 @@ Font_Impl :: struct {
 
 // Sets up every font for DPI scale s. Call again on a DPI change, then reset the glyph cache.
 fonts_init :: proc(f: ^Fonts, s: f32) {
-	font_init(&f.body,         1, GEIST_REGULAR,  14 * s)
-	font_init(&f.strong,       2, GEIST_SEMIBOLD, 14 * s)
-	font_init(&f.caption,      3, GEIST_REGULAR,  12 * s)
-	font_init(&f.small,        4, GEIST_REGULAR,  10.5 * s)
-	font_init(&f.small_strong, 5, GEIST_SEMIBOLD, 10.5 * s)
-	font_init(&f.title,        6, GEIST_SEMIBOLD, 15 * s)
+	font_init(&f.body,         1, PLEX_SANS,          14 * s)
+	font_init(&f.strong,       2, PLEX_SANS_SEMIBOLD, 14 * s)
+	font_init(&f.caption,      3, PLEX_SANS,          12 * s)
+	font_init(&f.small,        4, PLEX_MONO,          10.5 * s)
+	font_init(&f.small_strong, 5, PLEX_MONO_MEDIUM,   10.5 * s)
+	font_init(&f.title,        6, PLEX_SANS_SEMIBOLD, 15 * s)
+	font_init(&f.mono,         7, PLEX_MONO,          13 * s)
 }
 
 @(private)

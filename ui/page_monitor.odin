@@ -38,15 +38,10 @@ page_monitor :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool {
 	card(ui, {RX, y, RW, 132})
 	changed |= toggle(ui, monitor_id(.On), RX + 16, y + 26, "Hear yourself", mm.on)
 
-	// State at the right of the toggle: a dot, plus words only when something is wrong.
-	if mm.on^ {
-		warn := mm.status_kind != .Ok && len(mm.status) > 0
-		dot := warn ? (mm.status_kind == .Warn ? th.amber : th.red) : th.green
-		dx := RX + RW - 20
-		if warn {
-			label(ui, &ui.f.caption, dx - 12, y + 26, mm.status, dot, .Right, RW - 200)
-		}
-		fill_circle(ui.c, dx * ui.s, (y + 26) * ui.s, 4 * ui.s, dot)
+	// Words only when something is wrong.
+	if mm.on^ && mm.status_kind != .Ok && len(mm.status) > 0 {
+		ink := mm.status_kind == .Warn ? th.amber : th.red
+		label(ui, &ui.f.caption, RX + RW - 16, y + 26, mm.status, ink, .Right, RW - 200)
 	}
 
 	anchor := monitor_anchor(RX, RW)

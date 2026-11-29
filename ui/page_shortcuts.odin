@@ -33,11 +33,12 @@ page_shortcuts :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, res: ^P
 		}
 	}
 
-	y: f32 = HEADER + 40
-	card(ui, {RX, y, RW, 48})
+	// Mute sits in the header, right aligned.
 	muted := m.muted
-	if toggle(ui, u32(Ctl.Shortcuts_Base) + 1, RX + 16, y + 24, "Mute", &muted) do res.mute = true
-	y += 48 + 8
+	mute_x := RX + RW - 16 - (36 + 10 + text_width(ui.gc, &ui.f.body, "Mute") / ui.s)
+	if toggle(ui, u32(Ctl.Shortcuts_Base) + 1, mute_x, HEADER + 16, "Mute", &muted) do res.mute = true
+
+	y: f32 = HEADER + 40
 
 	ROW :: 44
 	rows_h := f32(len(config.Hotkey_Action)) * ROW
@@ -85,7 +86,7 @@ page_shortcuts :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, res: ^P
 	y += rows_h + 12 + 18
 
 	if p.capturing {
-		hint, hint_ink := "Esc cancels  ·  Backspace clears", th.faint
+		hint, hint_ink := "Esc cancels, Backspace clears", th.faint
 		if p.capture_refused do hint, hint_ink = "Add Ctrl, Alt or Win", th.amber
 		label(ui, &ui.f.caption, RX + 16, y, hint, hint_ink, .Left, RW - 32)
 	}
@@ -95,20 +96,20 @@ page_shortcuts :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, res: ^P
 @(private)
 keycap :: proc(ui: ^Ui, x, cy: f32, text: string, ink, line: Color) -> (w: f32) {
 	th := &ui.th
-	w = max(text_width(ui.gc, &ui.f.body, text) / ui.s + 24, 84)
+	w = max(text_width(ui.gc, &ui.f.mono, text) / ui.s + 24, 84)
 	r := S(ui, {x - w, cy - 15, w, 30})
 	fill_rrect(ui.c, r, CTRL_RADIUS * ui.s, th.ctrl)
 	stroke_rrect(ui.c, r, CTRL_RADIUS * ui.s, max(1, ui.s), line)
-	label(ui, &ui.f.body, x - w / 2, cy, text, ink, .Center)
+	label(ui, &ui.f.mono, x - w / 2, cy, text, ink, .Center)
 	return
 }
 
 // "Ctrl+Shift+B" with the modifier names people know on this OS. waiting: the modifiers held
-// so far and "…" for the key still to come, or "Press a shortcut…" if none.
+// so far with a trailing "+" for the key still to come, or "Press keys" if none.
 hotkey_text :: proc(hk: config.Hotkey, buf: []u8, waiting := false) -> string {
 	SUPER :: "Win" when ODIN_OS == .Windows else ("Cmd" when ODIN_OS == .Darwin else "Super")
 	NAMES :: [config.Hotkey_Mod]string{.Ctrl = "Ctrl", .Shift = "Shift", .Alt = "Alt", .Super = SUPER}
-	if waiting && hk.mods == {} do return "Press a shortcut…"
+	if waiting && hk.mods == {} do return "Press keys"
 	names := NAMES
 	n := 0
 	for mod in config.Hotkey_Mod {
@@ -116,6 +117,6 @@ hotkey_text :: proc(hk: config.Hotkey, buf: []u8, waiting := false) -> string {
 		n += copy(buf[n:], names[mod])
 		n += copy(buf[n:], "+")
 	}
-	n += copy(buf[n:], waiting ? "…" : config.KEY_NAMES[hk.key])
+	if !waiting do n += copy(buf[n:], config.KEY_NAMES[hk.key])
 	return string(buf[:n])
 }

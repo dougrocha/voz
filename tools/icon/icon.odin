@@ -17,7 +17,7 @@ SIZES :: [?]i32{16, 20, 24, 32, 40, 48, 64, 128, 256}
 
 TILE   :: 0xFF17191D // theme dark card
 EDGE   :: 0xFF2E3239 // theme dark popup_line
-ACCENT :: 0xFFA594FF // theme dark accent
+ACCENT :: 0xFFE4E5E2 // theme dark accent
 
 draw :: proc(cv: ^ui.Canvas, s: i32, bg: u32) {
 	for i in 0 ..< s * s do cv.px[i] = bg

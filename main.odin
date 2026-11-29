@@ -58,7 +58,7 @@ main :: proc() {
 	win.ExitProcess(u32(code))
 }
 
-// miniaudio notification thread → UI thread. hwnd is set before the device starts.
+// From the miniaudio notification thread to the UI thread. hwnd is set before the device starts.
 notify_device_lost :: proc "c" () {
 	win.PostMessageW(g_app.hwnd, ui.WM_APP_DEVICE_LOST, 0, 0)
 }

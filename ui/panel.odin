@@ -156,9 +156,8 @@ panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) 
 			status, kind = string(ptt_buf[:n]), .Warn
 		}
 	}
-	dot := kind == .Ok ? th.green : (kind == .Warn ? th.amber : th.red)
-	fill_circle(ui.c, (RX + 20) * ui.s, sy * ui.s, 4 * ui.s, dot)
-	label(ui, &ui.f.caption, RX + 32, sy, status, th.sub, .Left, RW - 40)
+	ink := kind == .Ok ? th.faint : (kind == .Warn ? th.amber : th.red)
+	label(ui, &ui.f.caption, RX + 16, sy, status, ink, .Left, RW - 24)
 
 	// Popup last: drawn on top, owns input while open.
 	if p.popup != .None {
@@ -231,8 +230,8 @@ page_main :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, cap_anchor, 
 	if dropdown(ui, u32(Ctl.Playback), play_anchor, m.playback[m.playback_sel]) { p.popup = .Playback; p.scroll = max(m.playback_sel - 3, 0) }
 	y += 92 + 8
 
-	// Noise suppression: toggle + strength on one row.
-	card(ui, {RX, y, RW, 48})
+	// One card, two rows: noise suppression + strength, then the stage switches.
+	card(ui, {RX, y, RW, 96})
 	if toggle(ui, u32(Ctl.NS_On), RX + 16, y + 24, "Noise suppression", &pr.ns_on) {
 		changed = true
 		if pr.ns_on do p.ns_suspended = false // re-enabling clears the overload notice
@@ -243,18 +242,16 @@ page_main :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, cap_anchor, 
 	pct: [20]u8
 	pn := copy(pct[:], num_text(pct_num[:], pr.ns_strength * 100, 0))
 	pn += copy(pct[pn:], "%")
-	label(ui, &ui.f.body, RX + RW - 16, ns_cy, string(pct[:pn]), pr.ns_on ? th.sub : th.disabled, .Right)
-	y += 48 + 8
-
-	card(ui, {RX, y, RW, 48})
-	changed |= toggle(ui, u32(Ctl.Gate_On), RX + 16, y + 24, "Gate", &pr.gate_on)
-	changed |= toggle(ui, u32(Ctl.Comp_On), RX + 128, y + 24, "Compressor", &pr.comp_on)
-	changed |= toggle(ui, u32(Ctl.Bypass), RX + 286, y + 24, "Bypass", &pr.bypass)
-	y += 48 + 8
+	label(ui, &ui.f.mono, RX + RW - 16, ns_cy, string(pct[:pn]), pr.ns_on ? th.sub : th.disabled, .Right)
+	fill_rect(ui.c, S(ui, {RX + 16, y + 48, RW - 32, 1}), th.card_line)
+	changed |= toggle(ui, u32(Ctl.Gate_On), RX + 16, y + 72, "Gate", &pr.gate_on)
+	changed |= toggle(ui, u32(Ctl.Comp_On), RX + 128, y + 72, "Compressor", &pr.comp_on)
+	changed |= toggle(ui, u32(Ctl.Bypass), RX + 286, y + 72, "Bypass", &pr.bypass)
+	y += 96 + 8
 
 	card(ui, {RX, y, RW, 164})
 	changed |= slider_row(ui, .Input_Gain, RX, RW, y + 24, "Input gain", &pr.input_gain_db, -24, 24, 0.5, " dB")
-	changed |= slider_row(ui, .Ratio, RX, RW, y + 62, "Ratio", &pr.comp_ratio, 1, 10, 0.1, " : 1", pr.comp_on)
+	changed |= slider_row(ui, .Ratio, RX, RW, y + 62, "Ratio", &pr.comp_ratio, 1, 10, 0.1, ":1", pr.comp_on)
 	changed |= slider_row(ui, .Makeup, RX, RW, y + 100, "Makeup", &pr.comp_makeup_db, 0, 24, 0.5, " dB", pr.comp_on)
 	changed |= slider_row(ui, .Output_Gain, RX, RW, y + 138, "Output gain", &pr.output_gain_db, -24, 24, 0.5, " dB")
 	y += 164 + 8
@@ -285,14 +282,13 @@ page_advanced :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool 
 	hz: [24]u8
 	hn := copy(hz[:], num_text(hz_num[:], pr.highpass_hz, 0))
 	hn += copy(hz[hn:], " Hz")
-	label(ui, &ui.f.body, RX + RW - 16, cy, string(hz[:hn]), pr.highpass_on ? th.sub : th.disabled, .Right)
+	label(ui, &ui.f.mono, RX + RW - 16, cy, string(hz[:hn]), pr.highpass_on ? th.sub : th.disabled, .Right)
 
 	graph := Rect{RX + 12, y + 44, RW - 24, GRAPH_H}
 	if pr.eq[p.eq_sel].kind == .Off do for b, i in pr.eq do if b.kind != .Off { p.eq_sel = i; break }
 	changed |= eq_graph(ui, graph, pr, &p.eq_sel)
 	ry := graph.y + graph.h + 19
 	eq_readout(ui, RX + 16, ry, pr.eq[p.eq_sel], p.eq_sel)
-	label(ui, &ui.f.caption, RX + RW - 16, ry, "drag  ·  scroll for width", th.faint, .Right)
 	y += 44 + GRAPH_H + 38 + 8
 
 	card(ui, {RX, y, RW, 6 * ROW + 12})
@@ -312,7 +308,7 @@ page_advanced :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool 
 	ceil_txt: [24]u8
 	cn := copy(ceil_txt[:], num_text(ceil_num[:], pr.limiter_ceiling_db, 1))
 	cn += copy(ceil_txt[cn:], " dB")
-	label(ui, &ui.f.body, RX + RW - 16, cy, string(ceil_txt[:cn]), pr.limiter_on ? th.sub : th.disabled, .Right)
+	label(ui, &ui.f.mono, RX + RW - 16, cy, string(ceil_txt[:cn]), pr.limiter_on ? th.sub : th.disabled, .Right)
 	return changed
 }
 
@@ -326,7 +322,7 @@ slider_row :: proc(ui: ^Ui, id: Ctl, RX, RW, cy: f32, name: string, v: ^f32, lo,
 	txt: [40]u8
 	n := copy(txt[:], num_text(num[:], v^ * display_mul, step * display_mul < 1 ? 1 : 0))
 	n += copy(txt[n:], unit)
-	label(ui, &ui.f.body, RX + RW - 16, cy, string(txt[:n]), enabled ? th.sub : th.disabled, .Right)
+	label(ui, &ui.f.mono, RX + RW - 16, cy, string(txt[:n]), enabled ? th.sub : th.disabled, .Right)
 	return changed
 }
 
@@ -346,10 +342,6 @@ meter :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (changed: bool) {
 		talking := p.vad >= pr.gate_voice_thresh
 		rx := cr.x + cr.w - 14
 		label(ui, &ui.f.small_strong, rx, cr.y + 18, "VOICE", talking ? th.green : th.faint, .Right)
-		tw := text_width(ui.gc, &ui.f.small_strong, "VOICE") / ui.s
-		dx, dy := (rx - tw - 8) * ui.s, (cr.y + 18) * ui.s
-		if talking do fill_circle(ui.c, dx, dy, 6 * ui.s, with_alpha(th.green, 0.25))
-		fill_circle(ui.c, dx, dy, 3.5 * ui.s, talking ? th.green : th.disabled)
 	}
 
 	top, bot := cr.y + 40, cr.y + cr.h - 30

@@ -617,7 +617,7 @@ capture_target :: proc(app: ^App) -> ^audio.Device_Info {
 }
 
 // Saved output, or the first VB-Cable input when none is saved. Never the default output:
-// that's usually speakers, and mic → speakers howls.
+// that's usually speakers, and mic into speakers howls.
 @(private)
 playback_target :: proc(app: ^App) -> ^audio.Device_Info {
 	d := &app.devices
@@ -668,7 +668,7 @@ reconcile_open :: proc(app: ^App) -> bool {
 	if ok {
 		config.name_set(&app.open_capture, cap_name)
 		config.name_set(&app.open_playback, audio.device_name(play))
-		status(app, "Running  ·  48 kHz  ·  10 ms", .Ok)
+		status(app, "Running, 48 kHz, 10 ms", .Ok)
 	} else {
 		app.open_capture.len, app.open_playback.len = 0, 0
 		status(app, "Couldn't open the audio devices.", .Error)

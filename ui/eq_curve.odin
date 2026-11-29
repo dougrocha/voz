@@ -103,13 +103,13 @@ eq_graph :: proc(ui: ^Ui, r: Rect, pr: ^dsp.Params, sel: ^int) -> (changed: bool
 		cx, cy := freq_x(r, b.freq_hz) * s, gain_y(r, b.gain_db) * s
 		active := i == sel^
 		fill_circle(ui.c, cx, cy, (NODE_R + 1.5) * s, th.meter_bg)
-		fill_circle(ui.c, cx, cy, NODE_R * s, active ? th.accent : th.knob)
-		label(ui, &ui.f.small_strong, cx / s, cy / s, BAND_NUMS[i], active ? th.on_accent : rgb(30, 30, 36), .Center)
+		fill_circle(ui.c, cx, cy, NODE_R * s, active ? th.accent : th.ctrl_hover)
+		label(ui, &ui.f.small_strong, cx / s, cy / s, BAND_NUMS[i], active ? th.on_accent : th.text, .Center)
 	}
 	return
 }
 
-// "2 · Peak · 3 kHz · +2.0 dB · Q 1.0" for the selected band.
+// "2   Peak   3 kHz   +2.0 dB   Q 1.0" for the selected band.
 eq_readout :: proc(ui: ^Ui, x, cy: f32, b: dsp.EQ_Band, index: int) {
 	th := &ui.th
 	buf: [96]u8
@@ -117,24 +117,24 @@ eq_readout :: proc(ui: ^Ui, x, cy: f32, b: dsp.EQ_Band, index: int) {
 	num: [24]u8
 	n += copy(buf[n:], BAND_NUMS[index])
 	switch b.kind {
-	case .Peaking:    n += copy(buf[n:], "  ·  Peak  ·  ")
-	case .Low_Shelf:  n += copy(buf[n:], "  ·  Low shelf  ·  ")
-	case .High_Shelf: n += copy(buf[n:], "  ·  High shelf  ·  ")
-	case .Off:        n += copy(buf[n:], "  ·  Off  ·  ")
+	case .Peaking:    n += copy(buf[n:], "   Peak   ")
+	case .Low_Shelf:  n += copy(buf[n:], "   Low shelf   ")
+	case .High_Shelf: n += copy(buf[n:], "   High shelf   ")
+	case .Off:        n += copy(buf[n:], "   Off   ")
 	}
 	hz := b.freq_hz
 	if hz >= 1000 {
 		n += copy(buf[n:], num_text(num[:], hz / 1000, math.mod(hz, 1000) != 0 ? 2 : 0))
-		n += copy(buf[n:], " kHz  ·  ")
+		n += copy(buf[n:], " kHz   ")
 	} else {
 		n += copy(buf[n:], num_text(num[:], hz, 0))
-		n += copy(buf[n:], " Hz  ·  ")
+		n += copy(buf[n:], " Hz   ")
 	}
 	if b.gain_db > 0 do n += copy(buf[n:], "+")
 	n += copy(buf[n:], num_text(num[:], b.gain_db, 1))
-	n += copy(buf[n:], b.kind == .Peaking ? " dB  ·  Q " : " dB  ·  slope ")
+	n += copy(buf[n:], b.kind == .Peaking ? " dB   Q " : " dB   slope ")
 	n += copy(buf[n:], num_text(num[:], b.q, b.kind == .Peaking ? 1 : 2))
-	label(ui, &ui.f.caption, x, cy, string(buf[:n]), th.sub)
+	label(ui, &ui.f.mono, x, cy, string(buf[:n]), th.sub)
 }
 
 // Position of f along the graph's log axis, 0..1.

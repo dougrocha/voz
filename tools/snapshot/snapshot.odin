@@ -64,7 +64,7 @@ main :: proc() {
 		model := ui.Panel_Model{
 			params = &params, capture = capture, playback = playback,
 			capture_sel = 1, playback_sel = 0,
-			status = "Running  ·  48 kHz  ·  10 ms", status_kind = .Ok,
+			status = "Running, 48 kHz, 10 ms", status_kind = .Ok,
 			muted = shot.muted,
 		}
 		if shot.shortcuts {
