@@ -49,6 +49,11 @@ Params :: struct {
 	limiter_ceiling_db: f32,
 }
 
+// Monitor ("hear yourself") volume range. Not a chain parameter: the monitor device applies it.
+MONITOR_DB_MIN     :: f32(-40)
+MONITOR_DB_MAX     :: f32(6)
+MONITOR_DB_DEFAULT :: f32(-6)
+
 // Sensible starting point for a voice mic.
 params_default :: proc "contextless" () -> Params {
 	return Params{

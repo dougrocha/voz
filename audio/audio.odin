@@ -45,6 +45,8 @@ Engine :: struct {
 	tsc_hz:    u64,          // cycle counter rate, 0 if unknown (guard disabled)
 	cycle_budget: f64,       // cycles per frame allowed (OVERLOAD_FRACTION of real time)
 	over_count: u32,         // audio thread only
+	period_frames: u32,      // of the open duplex device
+	mon:       Monitor,      // optional second output: hear yourself (monitor.odin)
 	exchange:  ^shared.Param_Exchange,
 	meters:    ^shared.Meters,
 	ui_notify: proc "c" (), // posts a message to the UI thread on device loss; must be thread safe
@@ -62,6 +64,7 @@ engine_running :: proc(e: ^Engine) -> bool {
 
 engine_init :: proc(e: ^Engine, x: ^shared.Param_Exchange, m: ^shared.Meters) -> bool {
 	e.exchange, e.meters = x, m
+	monitor_set_volume(e, dsp.MONITOR_DB_DEFAULT)
 	// RNNoise is built for AVX2+FMA; without them, noise suppression is unavailable.
 	if f := info.cpu_features(); .avx2 in f && .fma in f do e.ns = dsp.rnnoise_create(nil)
 	if hz, ok := time.tsc_frequency(50 * time.Millisecond); ok do e.tsc_hz = hz
@@ -72,6 +75,7 @@ engine_init :: proc(e: ^Engine, x: ^shared.Param_Exchange, m: ^shared.Meters) ->
 }
 
 engine_shutdown :: proc(e: ^Engine) {
+	monitor_stop(e)
 	engine_stop(e)
 	if e.has_ctx do ma.context_uninit(&e.ctx)
 	e.has_ctx = false
@@ -91,7 +95,8 @@ engine_start :: proc(e: ^Engine, capture, playback: ^ma.device_id, period_frames
 
 	cfg := ma.device_config_init(.duplex)
 	cfg.sampleRate                = dsp.SAMPLE_RATE
-	cfg.periodSizeInFrames        = clamp(period_frames, 64, dsp.MAX_BLOCK)
+	e.period_frames               = clamp(period_frames, 64, dsp.MAX_BLOCK)
+	cfg.periodSizeInFrames        = e.period_frames
 	cfg.performanceProfile        = .low_latency
 	cfg.noPreSilencedOutputBuffer = true
 	cfg.noClip                    = true // the chain already clamps
@@ -169,6 +174,7 @@ data_callback :: proc "c" (dev: ^ma.device, output, input: rawptr, frames: u32) 
 		}
 	}
 	shared.meters_store(e.meters, dsp.chain_stats(&e.chain))
+	if shared.ring_active(&e.mon.ring) do shared.ring_write(&e.mon.ring, out)
 }
 
 // Runs on a miniaudio thread. miniaudio has no "lost" notification: an unrequested

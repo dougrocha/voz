@@ -34,9 +34,17 @@ Device_Choice :: struct {
 	playback: Name,
 }
 
+// Hear yourself: the processed voice on a second output, e.g. headphones. Off by default.
+Monitor_Choice :: struct {
+	on:        bool,
+	device:    Name, // "" = system default output
+	volume_db: f32,
+}
+
 Config :: struct {
 	params:          dsp.Params,
 	devices:         Device_Choice,
+	monitor:         Monitor_Choice,
 	hotkeys:         [Hotkey_Action]Hotkey,
 	start_minimized: bool,
 	close_quits:     bool, // closing the window exits voz instead of hiding it to the tray
@@ -48,7 +56,7 @@ Config :: struct {
 AUTOSTART_ALLOWED :: #config(VOZ_SHIP, false) && !ODIN_DEBUG
 
 config_default :: proc "contextless" () -> Config {
-	return {params = dsp.params_default(), start_minimized = false, close_quits = true, start_with_windows = false} // debug defaults: window shows, close quits
+	return {params = dsp.params_default(), monitor = {volume_db = dsp.MONITOR_DB_DEFAULT}, start_minimized = false, close_quits = true, start_with_windows = false} // debug defaults: window shows, close quits
 }
 
 // Key table
@@ -56,7 +64,7 @@ config_default :: proc "contextless" () -> Config {
 @(private) Kind :: enum u8 { Bool, F32, EQ_Kind, Name, Hotkey }
 
 // Each section is a TOML table, in file order. Eq is an array of tables: one [[eq]] per band.
-@(private) Sec :: enum u8 { Root, Highpass, Noise, Gate, Eq, Compressor, Limiter, Devices, Hotkeys, App }
+@(private) Sec :: enum u8 { Root, Highpass, Noise, Gate, Eq, Compressor, Limiter, Devices, Monitor, Hotkeys, App }
 
 @(private) Sec_Info :: struct {
 	name:   string,
@@ -77,6 +85,7 @@ SECS := [Sec]Sec_Info{
 	.Compressor = {"compressor", "evens out loud and quiet speech",                           1, 0},
 	.Limiter    = {"limiter",    "last stage: the output never goes above the ceiling",      1, 0},
 	.Devices    = {"devices",    "matched by name; \"\" = system default (playback: VB-Cable)", 1, 0},
+	.Monitor    = {"monitor",    "hear yourself on headphones; device \"\" = default output, never VB-Cable", 1, 0},
 	.Hotkeys    = {"hotkeys",    "global shortcuts, e.g. \"Ctrl+Shift+B\"; \"\" = none",           1, 0},
 	.App        = {"app",        "",                                                          1, 0},
 }
@@ -94,6 +103,7 @@ SECS := [Sec]Sec_Info{
 @(private) EB :: P + offset_of(dsp.Params, eq)
 @(private) HK :: offset_of(Config, hotkeys)
 @(private) DV :: offset_of(Config, devices)
+@(private) MO :: offset_of(Config, monitor)
 
 @(private, rodata)
 KEYS := [?]Setting{
@@ -133,6 +143,10 @@ KEYS := [?]Setting{
 
 	{.Devices, "capture",  .Name, DV + offset_of(Device_Choice, capture),  "", "capture_device"},
 	{.Devices, "playback", .Name, DV + offset_of(Device_Choice, playback), "", "playback_device"},
+
+	{.Monitor, "on",        .Bool, MO + offset_of(Monitor_Choice, on),        "speakers can feed back into the mic", ""},
+	{.Monitor, "device",    .Name, MO + offset_of(Monitor_Choice, device),    "", ""},
+	{.Monitor, "volume_db", .F32,  MO + offset_of(Monitor_Choice, volume_db), "-40 .. 6", ""},
 
 	{.Hotkeys, "toggle_bypass", .Hotkey, HK + uintptr(Hotkey_Action.Toggle_Bypass) * size_of(Hotkey), "bypass on / off", ""},
 
@@ -419,4 +433,5 @@ config_sanitize :: proc "contextless" (c: ^Config) {
 	fix(&p.comp_makeup_db,    0, 24, 4)
 	fix(&p.output_gain_db,  -24, 24, 0)
 	fix(&p.limiter_ceiling_db, -12, 0, -1)
+	fix(&c.monitor.volume_db, dsp.MONITOR_DB_MIN, dsp.MONITOR_DB_MAX, dsp.MONITOR_DB_DEFAULT)
 }
