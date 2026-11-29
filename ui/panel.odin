@@ -161,8 +161,8 @@ panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) 
 		w_sc := nav_width(ui, "Settings")
 		w_ad := nav_width(ui, "Advanced")
 		nav_w = w_sc + w_ad
-		nav_link(ui, u32(Ctl.Advanced), RX + RW - nav_w + 12, sy, "Advanced", &p.page, .Advanced)
-		nav_link(ui, u32(Ctl.Shortcuts_Nav), RX + RW - w_sc + 12, sy, "Settings", &p.page, .Shortcuts)
+		nav_link(ui, u32(Ctl.Advanced), RX + RW - nav_w + 8, sy, "Advanced", &p.page, .Advanced)
+		nav_link(ui, u32(Ctl.Shortcuts_Nav), RX + RW - w_sc + 8, sy, "Settings", &p.page, .Shortcuts)
 	}
 	label(ui, &ui.f.caption, RX, sy, status, ink, .Left, RW - nav_w - 8)
 
@@ -173,7 +173,7 @@ panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) 
 		case .Playback: items, sel, anchor = m.playback, m.playback_sel, play_anchor
 		case .Monitor:  items, sel, anchor = m.monitor.devices, m.monitor.sel, monitor_anchor(RX, RW)
 		}
-		picked, close := list_popup(ui, u32(Ctl.Popup_Items), anchor, items, sel, &p.scroll, PANEL_H - 8)
+		picked, close := list_popup(ui, u32(Ctl.Popup_Items), anchor, items, sel, &p.scroll, PANEL_H - 8, device_short)
 		if picked >= 0 && picked != sel {
 			#partial switch p.popup {
 			case .Capture:  res.capture = picked
@@ -197,26 +197,30 @@ panel_caption_hit :: proc "contextless" (x, y: f32) -> bool {
 // Bypass and Mute, left of the caption buttons.
 @(private)
 title_button_rect :: proc "contextless" (b: Title_Button) -> Rect {
-	W :: 70
-	x := caption_rect(.Minimize).x - 8 - W
+	W :: 66
+	x := caption_rect(.Minimize).x - 16 - W
 	if b == .Bypass do x -= W + 4
 	return {x, 9, W, HEADER - 18}
 }
 
 @(private)
-title_button :: proc(ui: ^Ui, id: u32, r: Rect, text: string, on: bool, on_col: Color) -> bool {
+title_button :: proc(ui: ^Ui, id: u32, r: Rect, text: string, on: bool, on_col: Color, half := false) -> bool {
 	th := &ui.th
 	it := interact(ui, id, r)
-	// Outlined while off, solid while on.
+	// Bare text like the caption buttons while off, filled while on. half: on because of
+	// something else (push-to-talk), so only tinted.
+	ink := th.text
 	switch {
 	case on:
 		fill_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, it.hover ? mix(on_col, th.bg, 0.12) : on_col)
+		ink = on_col == th.text ? th.on_accent : rgb(255, 255, 255)
+	case half:
+		fill_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, with_alpha(on_col, it.hover ? 0.24 : 0.16))
+		stroke_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, max(1, ui.s), on_col)
+		ink = on_col
 	case it.hover:
 		fill_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, th.ctrl_hover)
-	case:
-		stroke_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, max(1, ui.s), th.popup_line)
 	}
-	ink := on ? (on_col == th.text ? th.on_accent : rgb(255, 255, 255)) : th.text
 	label(ui, &ui.f.body, r.x + r.w / 2, r.y + r.h / 2, text, ink, .Center)
 	return it.clicked
 }
@@ -240,8 +244,8 @@ title_bar :: proc(ui: ^Ui, m: ^Panel_Model) -> (minimize, close, bypass, mute: b
 	}
 	label(ui, &ui.f.title, 40, cy, "voz", th.text)
 	bypass = title_button(ui, u32(Ctl.Bypass), title_button_rect(.Bypass), "Bypass", m.params.bypass, th.text)
-	// Red whenever nothing goes out: muted, or push-to-talk with the key up.
-	mute = title_button(ui, u32(Ctl.Mute), title_button_rect(.Mute), "Mute", panel_out_muted(m), th.red)
+	// Solid red when muted; tinted while push-to-talk holds the output silent.
+	mute = title_button(ui, u32(Ctl.Mute), title_button_rect(.Mute), "Mute", m.muted, th.red, panel_out_muted(m))
 	minimize = caption_button(ui, u32(Ctl.Minimize), caption_rect(.Minimize), .Minimize)
 	close    = caption_button(ui, u32(Ctl.Close), caption_rect(.Close), .Close)
 	return
@@ -266,28 +270,35 @@ page_main :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, cap_anchor, 
 	card(ui, {RX, y, RW, 132})
 	label(ui, &ui.f.body, RX + 16, cap_anchor.y + 16, "Microphone", th.text)
 	label(ui, &ui.f.body, RX + 16, play_anchor.y + 16, "Output", th.text)
-	label(ui, &ui.f.body, RX + 16, mon_anchor.y + 16, "Monitor", mm.on^ ? th.text : th.sub)
+	label(ui, &ui.f.body, RX + 16, mon_anchor.y + 16, "Monitor", th.text)
 	if dropdown(ui, u32(Ctl.Capture), cap_anchor, device_short(m.capture[m.capture_sel])) { p.popup = .Capture; p.scroll = max(m.capture_sel - 3, 0) }
 	if dropdown(ui, u32(Ctl.Playback), play_anchor, device_short(m.playback[m.playback_sel])) { p.popup = .Playback; p.scroll = max(m.playback_sel - 3, 0) }
 	if dropdown(ui, monitor_id(.Device), mon_anchor, device_short(mm.devices[mm.sel])) { p.popup = .Monitor; p.scroll = max(mm.sel - 3, 0) }
+	if mm.on^ && mm.status_kind != .Ok && len(mm.status) > 0 {
+		stroke_rrect(ui.c, S(ui, mon_anchor), CTRL_RADIUS * ui.s, max(1, ui.s), mm.status_kind == .Warn ? th.amber : th.red) // the cause of the warning below
+	}
 	y += 132 + 8
 
 	// The chain in signal order, one row each: name, amount, switch. Last: hear yourself.
-	ROW :: 46
-	card(ui, {RX, y, RW, 6 * ROW})
-	for i in 1 ..< 6 do fill_rect(ui.c, S(ui, {RX + 16, y + f32(i) * ROW, RW - 32, 1}), th.card_line)
+	// Bypass skips the chain, so its rows dim.
+	ROW :: 40
+	live := !pr.bypass
+	card(ui, {RX, y, RW, 7 * ROW})
+	for i in 1 ..< 7 do fill_rect(ui.c, S(ui, {RX + 16, y + f32(i) * ROW, RW - 32, 1}), th.card_line)
 	cy := y + ROW / 2
-	changed |= slider_row(ui, .Input_Gain, RX, RW, cy, "Input gain", &pr.input_gain_db, -24, 24, 0.5, " dB"); cy += ROW
+	changed |= slider_row(ui, .Input_Gain, RX, RW, cy, "Input gain", &pr.input_gain_db, -24, 24, 0.5, " dB", live); cy += ROW
 	if switch_row(ui, .NS_On, RX, RW, cy, "Noise suppression", &pr.ns_on) {
 		changed = true
 		if pr.ns_on do p.ns_suspended = false // re-enabling clears the overload notice
 	}
-	changed |= row_slider(ui, .NS_Strength, RX, RW, cy, &pr.ns_strength, 0, 1, 0.05, "%", pr.ns_on, 100); cy += ROW
+	changed |= row_slider(ui, .NS_Strength, RX, RW, cy, &pr.ns_strength, 0, 1, 0.05, "%", live && pr.ns_on, 100); cy += ROW
 	changed |= switch_row(ui, .Gate_On, RX, RW, cy, "Gate", &pr.gate_on)
-	changed |= row_slider(ui, .Gate_Thresh, RX, RW, cy, &pr.gate_thresh_db, METER_DB_MIN, 0, 1, " dB", pr.gate_on); cy += ROW
+	changed |= row_slider(ui, .Gate_Thresh, RX, RW, cy, &pr.gate_thresh_db, METER_DB_MIN, 0, 1, " dB", live && pr.gate_on); cy += ROW
 	changed |= switch_row(ui, .Comp_On, RX, RW, cy, "Compressor", &pr.comp_on)
-	changed |= row_slider(ui, .Comp_Thresh, RX, RW, cy, &pr.comp_thresh_db, METER_DB_MIN, 0, 1, " dB", pr.comp_on); cy += ROW
-	changed |= slider_row(ui, .Output_Gain, RX, RW, cy, "Output gain", &pr.output_gain_db, -24, 24, 0.5, " dB"); cy += ROW
+	changed |= row_slider(ui, .Comp_Thresh, RX, RW, cy, &pr.comp_thresh_db, METER_DB_MIN, 0, 1, " dB", live && pr.comp_on); cy += ROW
+	changed |= slider_row(ui, .Output_Gain, RX, RW, cy, "Output gain", &pr.output_gain_db, -24, 24, 0.5, " dB", live); cy += ROW
+	changed |= switch_row(ui, .Limiter_On, RX, RW, cy, "Limiter", &pr.limiter_on)
+	changed |= row_slider(ui, .Limiter_Ceiling, RX, RW, cy, &pr.limiter_ceiling_db, -12, 0, 0.5, " dB", live && pr.limiter_on); cy += ROW
 	mon |= switch_row(ui, Ctl(monitor_id(.On)), RX, RW, cy, "Hear yourself", mm.on)
 	mon |= row_slider(ui, Ctl(monitor_id(.Volume)), RX, RW, cy, mm.volume_db, dsp.MONITOR_DB_MIN, dsp.MONITOR_DB_MAX, 0.5, " dB", mm.on^)
 	return
@@ -358,8 +369,8 @@ page_advanced :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool 
 	changed := false
 	if back_header(ui, u32(Ctl.Back), RX, HEADER + 16, "Advanced") do p.page = .Main
 
-	ROW     :: 26
-	GRAPH_H :: 84
+	ROW     :: 28
+	GRAPH_H :: 90
 	y: f32 = HEADER + 40
 	card(ui, {RX, y, RW, 40 + GRAPH_H + 34})
 	cy := y + 20
@@ -373,9 +384,9 @@ page_advanced :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool 
 	eq_readout(ui, RX + 16, ry, pr.eq[p.eq_sel], p.eq_sel)
 	y += 40 + GRAPH_H + 34 + 8
 
-	// Gate, then compressor, then limiter, split by hairlines.
-	card(ui, {RX, y, RW, 8 * ROW + 8})
-	for i in ([2]f32{3, 7}) do fill_rect(ui.c, S(ui, {RX + 16, y + 4 + i * ROW, RW - 32, 1}), th.card_line)
+	// Gate detail, then compressor detail, split by a hairline.
+	card(ui, {RX, y, RW, 7 * ROW + 16})
+	fill_rect(ui.c, S(ui, {RX + 16, y + 8 + 3 * ROW, RW - 32, 1}), th.card_line)
 	cy = y + 4 + ROW / 2
 	if switch_row(ui, .Gate_Voice, RX, RW, cy, "Voice detection", &pr.gate_voice) {
 		changed = true
@@ -384,12 +395,11 @@ page_advanced :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool 
 	cy += ROW
 	changed |= slider_row(ui, .Voice_Thresh, RX, RW, cy, "Strictness", &pr.gate_voice_thresh, 0.05, 0.95, 0.05, "%", pr.gate_on && pr.gate_voice, 100); cy += ROW
 	changed |= slider_row(ui, .Gate_Release, RX, RW, cy, "Gate release", &pr.gate_release_ms, 10, 1000, 10, " ms", pr.gate_on); cy += ROW
-	changed |= slider_row(ui, .Ratio, RX, RW, cy, "Ratio", &pr.comp_ratio, 1, 10, 0.1, ":1", pr.comp_on); cy += ROW
-	changed |= slider_row(ui, .Makeup, RX, RW, cy, "Makeup", &pr.comp_makeup_db, 0, 24, 0.5, " dB", pr.comp_on); cy += ROW
+	cy += 8
+	changed |= slider_row(ui, .Ratio, RX, RW, cy, "Comp ratio", &pr.comp_ratio, 1, 10, 0.1, ":1", pr.comp_on); cy += ROW
+	changed |= slider_row(ui, .Makeup, RX, RW, cy, "Comp makeup", &pr.comp_makeup_db, 0, 24, 0.5, " dB", pr.comp_on); cy += ROW
 	changed |= slider_row(ui, .Comp_Attack, RX, RW, cy, "Comp attack", &pr.comp_attack_ms, 0.5, 100, 0.5, " ms", pr.comp_on); cy += ROW
 	changed |= slider_row(ui, .Comp_Release, RX, RW, cy, "Comp release", &pr.comp_release_ms, 10, 1000, 10, " ms", pr.comp_on); cy += ROW
-	changed |= switch_row(ui, .Limiter_On, RX, RW, cy, "Limiter", &pr.limiter_on)
-	changed |= row_slider(ui, .Limiter_Ceiling, RX, RW, cy, &pr.limiter_ceiling_db, -12, 0, 0.5, " dB", pr.limiter_on)
 	return changed
 }
 

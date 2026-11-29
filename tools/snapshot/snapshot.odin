@@ -59,7 +59,7 @@ main :: proc() {
 		panel.page, panel.popup = shot.page, shot.popup
 
 		params := dsp.params_default()
-		capture := []string{"Default", "Microphone (USB Audio Device — Yeti Stereo Microphone)", "Headset Microphone (Arctis 7)", "Line In (Realtek(R) Audio)"}
+		capture := []string{"Default", "Microphone (Yeti Stereo Microphone)", "Headset Microphone (Arctis 7)", "Line In (Realtek(R) Audio)"}
 		playback := []string{"VB-Cable (auto)", "CABLE Input (VB-Audio Virtual Cable)", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}
 		model := ui.Panel_Model{
 			params = &params, capture = capture, playback = playback,
@@ -87,7 +87,7 @@ main :: proc() {
 		}
 		switch shot.mon {
 		case 1: model.monitor.status = "On"
-		case 2: model.monitor.status, model.monitor.status_kind = "That is VB-Cable, so calls would hear it. Pick headphones.", .Warn
+		case 2: model.monitor.status, model.monitor.status_kind = "Monitor is VB-Cable: calls would hear it.", .Warn
 		}
 		// Settle the meter on a talking level.
 		for i in 0 ..< 40 {

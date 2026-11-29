@@ -68,27 +68,35 @@ page_shortcuts :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, res: ^P
 			text = hotkey_text({mods = ui.mods}, buf[:], true)
 			ink, line = th.accent, th.accent
 		case hk.key == .None:
-			text, ink = "Not set", th.sub
+			text, ink = "Not set", th.faint
 		case:
 			text = hotkey_text(hk, buf[:])
 			if taken do line = th.red
 		}
-		kw := keycap(ui, RX + RW - 16, cy, text, ink, line)
-		if taken && !this do label(ui, &ui.f.caption, RX + RW - 16 - kw - 12, cy, "Taken by another app", th.red, .Right)
+		// Unbound: just dim words. Bound or capturing: a key cap. Notes sit left of it.
+		kw: f32 = 0
+		if hk.key == .None && !this {
+			label(ui, &ui.f.body, RX + RW - 16, cy, text, ink, .Right)
+			kw = text_width(ui.gc, &ui.f.body, text) / ui.s
+		} else {
+			kw = keycap(ui, RX + RW - 16, cy, text, ink, line)
+		}
+		note, note_ink := "", th.faint
+		switch {
+		case this && p.capture_refused: note, note_ink = "Add Ctrl, Alt or Win", th.amber
+		case this:                     note = "Esc cancels, Backspace clears"
+		case taken:                    note, note_ink = "Taken by another app", th.red
+		}
+		if len(note) > 0 do label(ui, &ui.f.caption, RX + RW - 16 - kw - 12, cy, note, note_ink, .Right)
 		ry += ROW
 	}
 	if p.capturing && ui.pressed && !in_row do p.capturing = false // a click elsewhere cancels
-	y += rows_h + 12 + 18
+	y += rows_h + 12 + 8
 
-	if p.capturing {
-		hint, hint_ink := "Esc cancels, Backspace clears", th.faint
-		if p.capture_refused do hint, hint_ink = "Add Ctrl, Alt or Win", th.sub
-		label(ui, &ui.f.caption, RX + 16, y, hint, hint_ink, .Left, RW - 32)
-	}
-
-	y = HEADER + 40 + rows_h + 12 + 36
-	card(ui, {RX, y, RW, 2 * ROW + 12})
-	fill_rect(ui.c, S(ui, {RX + 16, y + 6 + ROW, RW - 32, 1}), th.card_line)
+	// Start with Windows only exists in release builds.
+	app_rows: f32 = m.autostart_allowed ? 2 : 1
+	card(ui, {RX, y, RW, app_rows * ROW + 12})
+	if m.autostart_allowed do fill_rect(ui.c, S(ui, {RX + 16, y + 6 + ROW, RW - 32, 1}), th.card_line)
 	cy := y + 6 + ROW / 2
 	tray := m.close_to_tray
 	if switch_row(ui, Ctl(u32(Ctl.Shortcuts_Base) + 2), RX, RW, cy, "Close to tray", &tray) do res.close_to_tray_flip = true
@@ -96,9 +104,6 @@ page_shortcuts :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, res: ^P
 	if m.autostart_allowed {
 		auto := m.start_with_windows
 		if switch_row(ui, Ctl(u32(Ctl.Shortcuts_Base) + 3), RX, RW, cy, "Start with Windows", &auto) do res.autostart_flip = true
-	} else {
-		row_label(ui, RX, cy, "Start with Windows", false)
-		label(ui, &ui.f.caption, RX + RW - 16, cy, "Release builds", th.faint, .Right)
 	}
 }
 

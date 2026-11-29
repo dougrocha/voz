@@ -37,12 +37,12 @@ theme_make :: proc "contextless" (dark: bool) -> Theme {
 			dark = true,
 			bg = rgb(14, 15, 18), card = rgb(23, 25, 29), card_line = rgb(31, 34, 39),
 			ctrl = rgb(35, 38, 44), ctrl_hover = rgb(43, 47, 54), ctrl_press = rgb(30, 33, 38),
-			popup = rgb(28, 31, 36), popup_line = rgb(46, 50, 57),
+			popup = rgb(30, 33, 38), popup_line = rgb(60, 64, 72),
 			text = rgb(237, 238, 240), sub = rgb(160, 165, 174), faint = rgb(107, 112, 122), disabled = rgb(92, 96, 105),
 			accent = rgb(228, 229, 226), accent_hover = rgb(250, 250, 248), on_accent = rgb(17, 18, 21),
 			knob = rgb(242, 242, 245), track = rgb(44, 48, 55),
 			meter_bg = rgb(11, 12, 14),
-			green = rgb(91, 228, 155), red = rgb(255, 92, 108), amber = rgb(255, 181, 71),
+			green = rgb(91, 228, 155), red = rgb(239, 68, 68), amber = rgb(255, 181, 71),
 			close_hover = rgb(229, 56, 76),
 			shadow = Color(0x80000000),
 		}
@@ -56,7 +56,7 @@ theme_make :: proc "contextless" (dark: bool) -> Theme {
 		accent = rgb(26, 27, 30), accent_hover = rgb(56, 58, 64), on_accent = rgb(255, 255, 255),
 		knob = rgb(255, 255, 255), track = rgb(222, 224, 229),
 		meter_bg = rgb(236, 237, 240),
-		green = rgb(24, 168, 102), red = rgb(229, 56, 76), amber = rgb(217, 138, 0),
+		green = rgb(24, 168, 102), red = rgb(220, 38, 38), amber = rgb(217, 138, 0),
 		close_hover = rgb(229, 56, 76),
 		shadow = Color(0x28000000),
 	}
@@ -173,10 +173,8 @@ toggle :: proc(ui: ^Ui, id: u32, x, cy: f32, text: string, v: ^bool) -> bool {
 	pill := S(ui, {x, cy - TH / 2, TW, TH})
 	knob: f32 = it.held ? 5.5 : 6
 	if v^ {
-		// A mid tone, so the meter stays the brightest thing on screen.
-		on_fill := th.dark ? rgb(128, 132, 141) : rgb(62, 64, 70)
-		fill_rrect(ui.c, pill, TH / 2 * ui.s, it.hover ? mix(on_fill, th.text, 0.15) : on_fill)
-		fill_circle(ui.c, (x + TW - 9) * ui.s, cy * ui.s, knob * ui.s, th.knob)
+		fill_rrect(ui.c, pill, TH / 2 * ui.s, it.hover ? th.accent_hover : th.accent)
+		fill_circle(ui.c, (x + TW - 9) * ui.s, cy * ui.s, knob * ui.s, th.on_accent)
 	} else {
 		fill_rrect(ui.c, pill, TH / 2 * ui.s, it.hover ? th.ctrl_hover : th.ctrl)
 		stroke_rrect(ui.c, pill, TH / 2 * ui.s, max(1, ui.s), th.faint)
@@ -231,7 +229,7 @@ caption_button :: proc(ui: ^Ui, id: u32, r: Rect, kind: Caption_Button) -> bool 
 
 // Dropdown list popup anchored under `anchor`. Call after all base widgets, with
 // ui.blocked set during the base pass. Returns (picked index or -1, close).
-list_popup :: proc(ui: ^Ui, id: u32, anchor: Rect, items: []string, sel: int, scroll: ^int, bottom: f32) -> (picked: int, close: bool) {
+list_popup :: proc(ui: ^Ui, id: u32, anchor: Rect, items: []string, sel: int, scroll: ^int, bottom: f32, show: proc "contextless" (string) -> string = nil) -> (picked: int, close: bool) {
 	th := &ui.th
 	picked = -1
 	ITEM :: 32
@@ -265,7 +263,7 @@ list_popup :: proc(ui: ^Ui, id: u32, anchor: Rect, items: []string, sel: int, sc
 			tint: f32 = it.held ? 0.08 : 0.11
 			fill_rrect(ui.c, S(ui, rect_inset(ir, 1)), 3 * ui.s, mix(th.popup, th.text, tint))
 		}
-		label(ui, &ui.f.body, ir.x + 10, ir.y + ITEM * 0.5, items[idx], th.text, .Left, ir.w - 40)
+		label(ui, &ui.f.body, ir.x + 10, ir.y + ITEM * 0.5, show != nil ? show(items[idx]) : items[idx], th.text, .Left, ir.w - 40)
 		if idx == sel {
 			cx, cy, k := (ir.x + ir.w - 18) * ui.s, (ir.y + ITEM * 0.5) * ui.s, 4 * ui.s
 			stroke_line(ui.c, cx - k, cy, cx - k * 0.35, cy + k * 0.65, 1.5 * ui.s, th.text)
