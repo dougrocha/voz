@@ -1,8 +1,7 @@
-#+build !windows
 package snapshot
 
-// Renders the voz window to PNGs off Windows (stb_truetype text) for design review:
-//   odin run tools/snapshot -- <out_dir> <regular.ttf> <semibold.ttf> [scale]
+// Renders the voz window to PNGs, on any OS, for design review:
+//   odin run tools/snapshot -- <out_dir> [scale]
 
 import "core:fmt"
 import "core:os"
@@ -15,23 +14,21 @@ import "../../dsp"
 import "../../ui"
 
 main :: proc() {
-	if len(os.args) < 4 {
-		fmt.eprintln("usage: snapshot <out_dir> <regular.ttf> <semibold.ttf> [scale]")
+	if len(os.args) < 2 {
+		fmt.eprintln("usage: snapshot <out_dir> [scale]")
 		os.exit(1)
 	}
 	out_dir := os.args[1]
-	regular, ok1 := os.read_entire_file(os.args[2], context.allocator)
-	semibold, ok2 := os.read_entire_file(os.args[3], context.allocator)
-	if ok1 != nil || ok2 != nil { fmt.eprintln("can't read fonts"); os.exit(1) }
 	scale: f32 = 2
-	if len(os.args) > 4 do scale, _ = strconv.parse_f32(os.args[4])
+	if len(os.args) > 2 do scale, _ = strconv.parse_f32(os.args[2])
 
 	Shot :: struct { name: string, dark: bool, page: ui.Page, popup: ui.Popup, hover: [2]f32 }
 	shots := []Shot{
 		{"main-dark", true, .Main, .None, {-1, -1}},
 		{"main-light", false, .Main, .None, {-1, -1}},
 		{"advanced-dark", true, .Advanced, .None, {-1, -1}},
-		{"popup-light", false, .Main, .Playback, {400, 140}},
+		{"popup-light", false, .Main, .Playback, {400, 168}},
+		{"popup-dark", true, .Main, .Capture, {400, 128}},
 	}
 	for shot in shots {
 		w, h := i32(ui.PANEL_W * scale + 0.5), i32(ui.PANEL_H * scale + 0.5)
@@ -41,14 +38,9 @@ main :: proc() {
 
 		gc := new(ui.Glyph_Cache)
 		fonts: ui.Fonts
-		ui.font_init_stb(&fonts.body, 1, regular, 14 * scale)
-		ui.font_init_stb(&fonts.strong, 2, semibold, 14 * scale)
-		ui.font_init_stb(&fonts.caption, 3, regular, 12 * scale)
-		ui.font_init_stb(&fonts.small, 4, regular, 10 * scale)
-		ui.font_init_stb(&fonts.small_strong, 5, semibold, 10 * scale)
+		ui.fonts_init(&fonts, scale)
 
-		accent := shot.dark ? ui.DEFAULT_ACCENT_DARK : ui.DEFAULT_ACCENT_LIGHT
-		u := ui.Ui{c = &canvas, gc = gc, f = &fonts, th = ui.theme_make(shot.dark, accent), s = scale, mx = -1, my = -1}
+		u := ui.Ui{c = &canvas, gc = gc, f = &fonts, th = ui.theme_make(shot.dark), s = scale, mx = -1, my = -1}
 		panel: ui.Panel
 		ui.panel_init(&panel)
 		panel.page, panel.popup = shot.page, shot.popup

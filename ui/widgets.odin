@@ -2,18 +2,18 @@ package ui
 
 import "core:math"
 
-// Immediate-mode widgets in the WinUI 3 (Fluent) style. Layout is in logical units (96 DPI);
-// `s` scales to physical pixels at draw time. One widget may be `active` (pressed/dragging).
+// Immediate-mode widgets in voz's own style: graphite surfaces, borderless filled controls, one
+// violet accent. Layout is in logical units (96 DPI); `s` scales to physical pixels at draw time.
+// One widget may be `active` (pressed/dragging).
 
 Theme :: struct {
 	dark:        bool,
-	bg:          Color, // window (Mica base)
+	bg:          Color, // window
 	card:        Color,
 	card_line:   Color,
-	ctrl:        Color, // control fill (dropdown, toggle-off knob track)
+	ctrl:        Color, // control fill (dropdown, toggle off)
 	ctrl_hover:  Color,
 	ctrl_press:  Color,
-	ctrl_line:   Color,
 	popup:       Color,
 	popup_line:  Color,
 	text:        Color,
@@ -22,53 +22,56 @@ Theme :: struct {
 	disabled:    Color,
 	accent:      Color,
 	accent_hover: Color,
-	on_accent:   Color, // knob / text on accent
-	track:       Color, // slider rail, toggle-off outline
+	on_accent:   Color, // text on accent
+	knob:        Color, // slider thumb, toggle knob
+	track:       Color, // slider rail
 	meter_bg:    Color,
 	gated:       Color,
 	green:       Color,
 	red:         Color,
 	amber:       Color,
+	close_hover: Color, // title bar close button
 	shadow:      Color,
 }
 
-// accent: the system accent variant for this mode (AccentLight2 in dark, AccentDark1 in light).
-theme_make :: proc "contextless" (dark: bool, accent: Color) -> Theme {
+theme_make :: proc "contextless" (dark: bool) -> Theme {
 	if dark {
 		return {
 			dark = true,
-			bg = rgb(32, 32, 32), card = rgb(43, 43, 43), card_line = rgb(29, 29, 29),
-			ctrl = rgb(55, 55, 55), ctrl_hover = rgb(61, 61, 61), ctrl_press = rgb(50, 50, 50), ctrl_line = rgb(66, 66, 66),
-			popup = rgb(44, 44, 44), popup_line = rgb(70, 70, 70),
-			text = rgb(255, 255, 255), sub = rgb(207, 207, 207), faint = rgb(150, 150, 150), disabled = rgb(110, 110, 110),
-			accent = accent, accent_hover = mix(accent, rgb(0, 0, 0), 0.1), on_accent = rgb(0, 0, 0),
-			track = rgb(154, 154, 154), meter_bg = rgb(26, 26, 26), gated = rgb(20, 20, 20),
-			green = rgb(108, 203, 95), red = rgb(255, 99, 99), amber = rgb(252, 196, 25),
-			shadow = Color(0x66000000),
+			bg = rgb(14, 15, 18), card = rgb(23, 25, 29), card_line = rgb(31, 34, 39),
+			ctrl = rgb(35, 38, 44), ctrl_hover = rgb(43, 47, 54), ctrl_press = rgb(30, 33, 38),
+			popup = rgb(28, 31, 36), popup_line = rgb(46, 50, 57),
+			text = rgb(237, 238, 240), sub = rgb(160, 165, 174), faint = rgb(107, 112, 122), disabled = rgb(74, 78, 86),
+			accent = rgb(165, 148, 255), accent_hover = rgb(182, 168, 255), on_accent = rgb(21, 18, 31),
+			knob = rgb(242, 242, 245), track = rgb(44, 48, 55),
+			meter_bg = rgb(11, 12, 14), gated = rgb(7, 8, 9),
+			green = rgb(91, 228, 155), red = rgb(255, 92, 108), amber = rgb(255, 181, 71),
+			close_hover = rgb(229, 56, 76),
+			shadow = Color(0x80000000),
 		}
 	}
 	return {
 		dark = false,
-		bg = rgb(243, 243, 243), card = rgb(251, 251, 251), card_line = rgb(229, 229, 229),
-		ctrl = rgb(255, 255, 255), ctrl_hover = rgb(249, 249, 249), ctrl_press = rgb(245, 245, 245), ctrl_line = rgb(218, 218, 218),
-		popup = rgb(249, 249, 249), popup_line = rgb(222, 222, 222),
-		text = rgb(27, 27, 27), sub = rgb(96, 96, 96), faint = rgb(138, 138, 138), disabled = rgb(170, 170, 170),
-		accent = accent, accent_hover = mix(accent, rgb(255, 255, 255), 0.1), on_accent = rgb(255, 255, 255),
-		track = rgb(135, 135, 135), meter_bg = rgb(232, 232, 232), gated = rgb(214, 214, 214),
-		green = rgb(15, 123, 15), red = rgb(196, 43, 28), amber = rgb(157, 93, 0),
-		shadow = Color(0x30000000),
+		bg = rgb(240, 240, 243), card = rgb(255, 255, 255), card_line = rgb(228, 229, 234),
+		ctrl = rgb(238, 239, 242), ctrl_hover = rgb(229, 230, 235), ctrl_press = rgb(221, 222, 228),
+		popup = rgb(255, 255, 255), popup_line = rgb(225, 227, 232),
+		text = rgb(22, 23, 26), sub = rgb(92, 97, 107), faint = rgb(142, 147, 156), disabled = rgb(184, 188, 196),
+		accent = rgb(107, 79, 240), accent_hover = rgb(92, 64, 224), on_accent = rgb(255, 255, 255),
+		knob = rgb(255, 255, 255), track = rgb(222, 224, 229),
+		meter_bg = rgb(236, 237, 240), gated = rgb(220, 221, 226),
+		green = rgb(24, 168, 102), red = rgb(229, 56, 76), amber = rgb(217, 138, 0),
+		close_hover = rgb(229, 56, 76),
+		shadow = Color(0x28000000),
 	}
 }
-
-DEFAULT_ACCENT_DARK  :: Color(0xFF60CDFF)
-DEFAULT_ACCENT_LIGHT :: Color(0xFF005FB8)
 
 Fonts :: struct {
 	body:   Font, // 14
 	strong: Font, // 14 semibold
 	caption: Font, // 12
-	small:  Font, // 10
-	small_strong: Font, // 10 semibold
+	small:  Font, // 10.5
+	small_strong: Font, // 10.5 semibold
+	title:  Font, // 15 semibold, the wordmark
 }
 
 Cursor :: enum u8 { Arrow, Resize_NS }
@@ -119,10 +122,13 @@ interact :: proc "contextless" (ui: ^Ui, id: u32, r: Rect) -> (it: Interaction) 
 
 // ---------------------------------------------------------------------------
 
+CARD_R :: 12 // card corner radius
+CTRL_R :: 8  // control corner radius
+
 card :: proc(ui: ^Ui, r: Rect) {
 	p := S(ui, r)
-	fill_rrect(ui.c, p, 8 * ui.s, ui.th.card)
-	stroke_rrect(ui.c, p, 8 * ui.s, max(1, ui.s), ui.th.card_line)
+	fill_rrect(ui.c, p, CARD_R * ui.s, ui.th.card)
+	stroke_rrect(ui.c, p, CARD_R * ui.s, max(1, ui.s), ui.th.card_line)
 }
 
 label :: proc(ui: ^Ui, f: ^Font, x, cy: f32, s: string, col: Color, align := Align.Left, max_w: f32 = 0) {
@@ -134,7 +140,7 @@ slider :: proc(ui: ^Ui, id: u32, r: Rect, v: ^f32, lo, hi, step: f32, enabled :=
 	th := &ui.th
 	it: Interaction
 	if enabled do it = interact(ui, id, r)
-	THUMB :: 10
+	THUMB :: 8
 	x0, x1 := r.x + THUMB, r.x + r.w - THUMB
 	cy := r.y + r.h * 0.5
 
@@ -150,75 +156,97 @@ slider :: proc(ui: ^Ui, id: u32, r: Rect, v: ^f32, lo, hi, step: f32, enabled :=
 
 	t := clamp((v^ - lo) / (hi - lo), 0, 1)
 	tx := x0 + (x1 - x0) * t
-	rail := enabled ? th.track : th.disabled
-	fill := enabled ? th.accent : th.disabled
-	fill_rrect(ui.c, S(ui, {x0, cy - 2, x1 - x0, 4}), 2 * ui.s, rail)
-	fill_rrect(ui.c, S(ui, {x0, cy - 2, tx - x0, 4}), 2 * ui.s, fill)
+	fill := enabled ? (it.hover || it.held ? th.accent_hover : th.accent) : th.disabled
+	fill_rrect(ui.c, S(ui, {x0 - 2, cy - 2, x1 - x0 + 4, 4}), 2 * ui.s, th.track)
+	fill_rrect(ui.c, S(ui, {x0 - 2, cy - 2, tx - x0 + 2, 4}), 2 * ui.s, fill)
 
-	// Thumb: control-colored disc with a ring, accent dot that grows on hover, shrinks on press.
-	fill_circle(ui.c, tx * ui.s, cy * ui.s, THUMB * ui.s, th.ctrl)
-	stroke_rrect(ui.c, S(ui, {tx - THUMB, cy - THUMB, 2 * THUMB, 2 * THUMB}), THUMB * ui.s, max(1, ui.s), th.ctrl_line)
-	dot: f32 = it.held ? 5 : (it.hover ? 7 : 6)
-	fill_circle(ui.c, tx * ui.s, cy * ui.s, dot * ui.s, fill)
+	// Thumb: a solid knob that grows a little under the mouse.
+	rad: f32 = it.held || it.hover ? THUMB + 1 : THUMB
+	if enabled do fill_shadow(ui.c, S(ui, {tx - rad, cy - rad + 1, 2 * rad, 2 * rad}), rad * ui.s, 3 * ui.s, th.shadow)
+	fill_circle(ui.c, tx * ui.s, cy * ui.s, rad * ui.s, enabled ? th.knob : th.track)
+	if enabled do fill_circle(ui.c, tx * ui.s, cy * ui.s, 3 * ui.s, fill)
 	return changed
 }
 
-// ToggleSwitch with its label to the right. Returns true when *v flipped.
+// Toggle with its label to the right. Returns true when *v flipped.
 toggle :: proc(ui: ^Ui, id: u32, x, cy: f32, text: string, v: ^bool) -> bool {
 	th := &ui.th
-	TW, TH :: 40, 20
+	TW, TH :: 36, 20
 	lw := text_width(ui.gc, &ui.f.body, text) / ui.s
-	it := interact(ui, id, {x, cy - 16, TW + 12 + lw, 32})
+	it := interact(ui, id, {x, cy - 16, TW + 10 + lw, 32})
 	if it.clicked do v^ = !v^
 
 	pill := S(ui, {x, cy - TH / 2, TW, TH})
-	knob: f32 = it.held ? 7 : (it.hover ? 7 : 6)
+	knob: f32 = it.held ? 6.5 : 7
 	if v^ {
 		fill_rrect(ui.c, pill, TH / 2 * ui.s, it.hover ? th.accent_hover : th.accent)
-		fill_circle(ui.c, (x + TW - 10) * ui.s, cy * ui.s, knob * ui.s, th.on_accent)
+		fill_circle(ui.c, (x + TW - 10) * ui.s, cy * ui.s, knob * ui.s, th.knob)
 	} else {
-		if it.hover do fill_rrect(ui.c, pill, TH / 2 * ui.s, th.ctrl_hover)
-		stroke_rrect(ui.c, pill, TH / 2 * ui.s, max(1, ui.s), th.sub)
-		fill_circle(ui.c, (x + 10) * ui.s, cy * ui.s, (knob - 1) * ui.s, th.sub)
+		fill_rrect(ui.c, pill, TH / 2 * ui.s, it.hover ? th.ctrl_hover : th.ctrl)
+		fill_circle(ui.c, (x + 10) * ui.s, cy * ui.s, knob * ui.s, th.faint)
 	}
-	label(ui, &ui.f.body, x + TW + 12, cy, text, th.text)
+	label(ui, &ui.f.body, x + TW + 10, cy, text, th.text)
 	return it.clicked
 }
 
-// Closed ComboBox. Returns true when clicked (caller opens its popup).
+// Closed dropdown. Returns true when clicked (caller opens its popup).
 dropdown :: proc(ui: ^Ui, id: u32, r: Rect, text: string) -> bool {
 	th := &ui.th
 	it := interact(ui, id, r)
 	p := S(ui, r)
-	fill_rrect(ui.c, p, 4 * ui.s, it.held ? th.ctrl_press : (it.hover ? th.ctrl_hover : th.ctrl))
-	stroke_rrect(ui.c, p, 4 * ui.s, max(1, ui.s), th.ctrl_line)
-	label(ui, &ui.f.body, r.x + 11, r.y + r.h * 0.5, text, th.text, .Left, r.w - 44)
-	chevron_down(ui.c, (r.x + r.w - 18) * ui.s, (r.y + r.h * 0.5) * ui.s, 4 * ui.s, 1.2 * ui.s, th.sub)
+	fill_rrect(ui.c, p, CTRL_R * ui.s, it.held ? th.ctrl_press : (it.hover ? th.ctrl_hover : th.ctrl))
+	label(ui, &ui.f.body, r.x + 12, r.y + r.h * 0.5, text, th.text, .Left, r.w - 44)
+	chevron_down(ui.c, (r.x + r.w - 18) * ui.s, (r.y + r.h * 0.5) * ui.s, 4 * ui.s, 1.4 * ui.s, th.sub)
 	return it.clicked
 }
 
-// Settings-style card row that navigates somewhere. Returns true when clicked.
+// Card row that navigates somewhere. Returns true when clicked.
 nav_card :: proc(ui: ^Ui, id: u32, r: Rect, title, detail: string) -> bool {
 	th := &ui.th
 	it := interact(ui, id, r)
 	p := S(ui, r)
-	fill_rrect(ui.c, p, 8 * ui.s, it.hover ? mix(th.card, th.ctrl_hover, 0.6) : th.card)
-	stroke_rrect(ui.c, p, 8 * ui.s, max(1, ui.s), th.card_line)
+	fill_rrect(ui.c, p, CARD_R * ui.s, it.hover ? mix(th.card, th.ctrl_hover, 0.6) : th.card)
+	stroke_rrect(ui.c, p, CARD_R * ui.s, max(1, ui.s), th.card_line)
 	cy := r.y + r.h * 0.5
 	label(ui, &ui.f.body, r.x + 16, cy, title, th.text)
 	tw := text_width(ui.gc, &ui.f.body, title) / ui.s
-	label(ui, &ui.f.caption, r.x + 16 + tw + 10, cy, detail, th.sub)
-	chevron_right(ui.c, (r.x + r.w - 20) * ui.s, cy * ui.s, 4.5 * ui.s, 1.2 * ui.s, th.sub)
+	label(ui, &ui.f.caption, r.x + 16 + tw + 10, cy, detail, th.faint)
+	chevron_right(ui.c, (r.x + r.w - 20) * ui.s, cy * ui.s, 4.5 * ui.s, 1.4 * ui.s, it.hover ? th.text : th.sub)
 	return it.clicked
 }
 
-// Subtle back button (chevron) with a page title. Returns true when clicked.
+// Back button (chevron) with a page title. Returns true when clicked.
 back_header :: proc(ui: ^Ui, id: u32, x, cy: f32, title: string) -> bool {
 	th := &ui.th
 	it := interact(ui, id, {x, cy - 16, 32, 32})
-	if it.hover do fill_rrect(ui.c, S(ui, {x, cy - 16, 32, 32}), 4 * ui.s, th.ctrl_hover)
-	chevron_left(ui.c, (x + 16) * ui.s, cy * ui.s, 5 * ui.s, 1.4 * ui.s, th.text)
+	if it.hover do fill_rrect(ui.c, S(ui, {x, cy - 16, 32, 32}), CTRL_R * ui.s, th.ctrl_hover)
+	chevron_left(ui.c, (x + 16) * ui.s, cy * ui.s, 5 * ui.s, 1.6 * ui.s, th.text)
 	label(ui, &ui.f.strong, x + 42, cy, title, th.text)
+	return it.clicked
+}
+
+Caption_Button :: enum u8 { Minimize, Close }
+
+// Title bar button (voz draws its own title bar). Returns true when clicked.
+caption_button :: proc(ui: ^Ui, id: u32, r: Rect, kind: Caption_Button) -> bool {
+	th := &ui.th
+	it := interact(ui, id, r)
+	ink := th.sub
+	if it.hover {
+		bg := kind == .Close ? th.close_hover : th.ctrl_hover
+		if it.held do bg = mix(bg, th.bg, 0.25)
+		fill_rrect(ui.c, S(ui, rect_inset(r, 4)), CTRL_R * ui.s, bg)
+		ink = kind == .Close ? rgb(255, 255, 255) : th.text
+	}
+	cx, cy := (r.x + r.w * 0.5) * ui.s, (r.y + r.h * 0.5) * ui.s
+	k, w := 4.5 * ui.s, 1.3 * ui.s
+	switch kind {
+	case .Minimize:
+		stroke_line(ui.c, cx - k, cy, cx + k, cy, w, ink)
+	case .Close:
+		stroke_line(ui.c, cx - k, cy - k, cx + k, cy + k, w, ink)
+		stroke_line(ui.c, cx - k, cy + k, cx + k, cy - k, w, ink)
+	}
 	return it.clicked
 }
 
@@ -231,7 +259,7 @@ list_popup :: proc(ui: ^Ui, id: u32, anchor: Rect, items: []string, sel: int, sc
 	PAD :: 4
 	visible := clamp(int((bottom - (anchor.y + anchor.h + 4) - 2 * PAD) / ITEM), 1, len(items))
 	scroll^ = clamp(scroll^, 0, len(items) - visible)
-	r := Rect{anchor.x, anchor.y + anchor.h + 4, anchor.w, f32(visible) * ITEM + 2 * PAD}
+	r := Rect{anchor.x, anchor.y + anchor.h + 6, anchor.w, f32(visible) * ITEM + 2 * PAD}
 
 	was_blocked := ui.blocked
 	ui.blocked = false
@@ -246,20 +274,20 @@ list_popup :: proc(ui: ^Ui, id: u32, anchor: Rect, items: []string, sel: int, sc
 	}
 
 	p := S(ui, r)
-	fill_shadow(ui.c, {p.x, p.y + 4 * ui.s, p.w, p.h}, 8 * ui.s, 12 * ui.s, th.shadow)
-	fill_rrect(ui.c, p, 8 * ui.s, th.popup)
-	stroke_rrect(ui.c, p, 8 * ui.s, max(1, ui.s), th.popup_line)
+	fill_shadow(ui.c, {p.x, p.y + 6 * ui.s, p.w, p.h}, 10 * ui.s, 16 * ui.s, th.shadow)
+	fill_rrect(ui.c, p, 10 * ui.s, th.popup)
+	stroke_rrect(ui.c, p, 10 * ui.s, max(1, ui.s), th.popup_line)
 
 	for i in 0 ..< visible {
 		idx := scroll^ + i
 		ir := Rect{r.x + PAD, r.y + PAD + f32(i) * ITEM, r.w - 2 * PAD, ITEM}
 		it := interact(ui, id + u32(idx) + 1, ir)
-		if it.hover || idx == sel {
-			tint: f32 = it.held ? 0.04 : (it.hover ? 0.08 : 0.06) // subtle fill over the popup, either theme
-			fill_rrect(ui.c, S(ui, rect_inset(ir, 1)), 4 * ui.s, mix(th.popup, th.text, tint))
+		if it.hover {
+			tint: f32 = it.held ? 0.05 : 0.08 // subtle fill over the popup, either theme
+			fill_rrect(ui.c, S(ui, rect_inset(ir, 1)), 6 * ui.s, mix(th.popup, th.text, tint))
 		}
-		if idx == sel do fill_rrect(ui.c, S(ui, {ir.x + 1, ir.y + ITEM / 2 - 8, 3, 16}), 1.5 * ui.s, th.accent)
-		label(ui, &ui.f.body, ir.x + 12, ir.y + ITEM * 0.5, items[idx], th.text, .Left, ir.w - 20)
+		if idx == sel do fill_circle(ui.c, (ir.x + ir.w - 14) * ui.s, (ir.y + ITEM * 0.5) * ui.s, 3 * ui.s, th.accent)
+		label(ui, &ui.f.body, ir.x + 10, ir.y + ITEM * 0.5, items[idx], idx == sel ? th.accent : th.text, .Left, ir.w - 36)
 		if it.clicked { picked = idx; close = true }
 	}
 	return

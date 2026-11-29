@@ -36,10 +36,10 @@ and newer). On older CPUs voz runs without it.
 
 Offline DSP/config tests (any OS, after `sh vendor/rnnoise/build_rnnoise.sh`): `odin test tests`
 
-The panel in `ui/` is platform-neutral (software rendering into a pixel buffer); `ui/ui_windows.odin` hosts it
-on Windows with GDI glyphs. It's also the future Linux UI. To preview it off Windows (renders to PNG with
-stb_truetype; build the stb libs once with `$ODIN_ROOT/vendor/stb/src/build_stb.sh`):
+The panel in `ui/` is platform-neutral: it renders into a pixel buffer with its own font (Geist, compiled in,
+[OFL](ui/fonts/OFL.txt)) and draws its own title bar. `ui/ui_windows.odin` hosts it on Windows; Linux will get a
+Wayland host. To render the window to PNGs for design review (any OS):
 
 ```
-odin run tools/snapshot -o:speed -- <out_dir> <regular.ttf> <semibold.ttf> [scale]
+odin run tools/snapshot -o:speed -- <out_dir> [scale]
 ```

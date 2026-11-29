@@ -9,9 +9,10 @@ import "../dsp"
 // the canvas. Main page = meter + essentials; Advanced page replaces the right column.
 
 PANEL_W :: 640
-PANEL_H :: 490
+PANEL_H :: 518 // HEADER replaces the old 16 px top margin
 
 METER_DB_MIN :: f32(-60)
+HEADER       :: 44 // voz draws its own title bar; the platform host makes it draggable
 
 Page :: enum u8 { Main, Advanced }
 Popup :: enum u8 { None, Capture, Playback }
@@ -24,6 +25,7 @@ Ctl :: enum u32 {
 	Gate_On, Comp_On, Bypass,
 	Input_Gain, Ratio, Makeup, Output_Gain,
 	Advanced, Back,
+	Minimize, Close,
 	Highpass_On, Highpass_Hz,
 	EQ0, EQ1, EQ2, EQ3,
 	Gate_Release, Comp_Attack, Comp_Release,
@@ -59,6 +61,8 @@ Panel_Result :: struct {
 	params:   bool, // params changed: publish + save
 	capture:  int,  // new selection or -1
 	playback: int,
+	minimize: bool, // title bar buttons
+	close:    bool,
 }
 
 panel_init :: proc "contextless" (p: ^Panel) {
@@ -72,7 +76,7 @@ panel_meter_clip :: proc "contextless" (ui: ^Ui) -> Clip {
 	return {i32(r.x) - 2, i32(r.y) - 2, i32(r.x + r.w) + 3, i32(r.y + r.h) + 3}
 }
 
-@(private) meter_card :: #force_inline proc "contextless" () -> Rect { return {16, 16, 160, PANEL_H - 32} }
+@(private) meter_card :: #force_inline proc "contextless" () -> Rect { return {16, HEADER, 160, PANEL_H - HEADER - 16} }
 
 panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) {
 	res.capture, res.playback = -1, -1
@@ -81,12 +85,13 @@ panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) 
 	fill_rect(ui.c, S(ui, {0, 0, PANEL_W, PANEL_H}), th.bg)
 
 	ui.blocked = p.popup != .None
+	res.minimize, res.close = title_bar(ui)
 	if meter(ui, p, m) do res.params = true
 
 	RX :: 16 + 160 + 12
 	RW :: PANEL_W - RX - 16
-	cap_anchor  := Rect{RX + 112, 16 + 10, RW - 112 - 14, 32}
-	play_anchor := Rect{RX + 112, 16 + 50, RW - 112 - 14, 32}
+	cap_anchor  := Rect{RX + 112, HEADER + 10, RW - 112 - 14, 32}
+	play_anchor := Rect{RX + 112, HEADER + 50, RW - 112 - 14, 32}
 
 	switch p.page {
 	case .Main:
@@ -122,6 +127,35 @@ panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) 
 	return
 }
 
+// True where a press should drag the window: the title bar, minus its buttons. Logical units.
+panel_caption_hit :: proc "contextless" (x, y: f32) -> bool {
+	return y >= 0 && y < HEADER && x < caption_rect(.Minimize).x
+}
+
+@(private)
+caption_rect :: proc "contextless" (b: Caption_Button) -> Rect {
+	W :: 40
+	x := f32(PANEL_W - 8 - W)
+	if b == .Minimize do x -= W
+	return {x, 6, W, HEADER - 12}
+}
+
+// Wordmark + window buttons. The mark is three bars, a tiny level meter.
+@(private)
+title_bar :: proc(ui: ^Ui) -> (minimize, close: bool) {
+	th := &ui.th
+	cy: f32 = HEADER * 0.5
+	bars := [3]f32{8, 14, 10}
+	for h, i in bars {
+		x := 18 + f32(i) * 5
+		fill_rrect(ui.c, S(ui, {x, cy - h / 2, 3, h}), 1.5 * ui.s, th.accent)
+	}
+	label(ui, &ui.f.title, 40, cy, "voz", th.text)
+	minimize = caption_button(ui, u32(Ctl.Minimize), caption_rect(.Minimize), .Minimize)
+	close    = caption_button(ui, u32(Ctl.Close), caption_rect(.Close), .Close)
+	return
+}
+
 // Closes a popup / leaves Advanced. Returns false if there was nothing to close (Esc hides).
 panel_escape :: proc "contextless" (p: ^Panel) -> bool {
 	if p.popup != .None { p.popup = .None; return true }
@@ -136,7 +170,7 @@ page_main :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, cap_anchor, 
 	th := &ui.th
 	pr := m.params
 	changed := false
-	y: f32 = 16
+	y: f32 = HEADER
 
 	card(ui, {RX, y, RW, 92})
 	label(ui, &ui.f.body, RX + 16, cap_anchor.y + 16, "Microphone", th.text)
@@ -183,10 +217,10 @@ page_main :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, cap_anchor, 
 page_advanced :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool {
 	pr := m.params
 	changed := false
-	if back_header(ui, u32(Ctl.Back), RX, 32, "Advanced") do p.page = .Main
+	if back_header(ui, u32(Ctl.Back), RX, HEADER + 16, "Advanced") do p.page = .Main
 
 	ROW :: 32
-	y: f32 = 56
+	y: f32 = HEADER + 40
 	card(ui, {RX, y, RW, 6 * ROW + 12})
 	cy := y + 6 + ROW / 2
 	changed |= toggle(ui, u32(Ctl.Highpass_On), RX + 16, cy, "High-pass filter", &pr.highpass_on); cy += ROW
@@ -367,8 +401,12 @@ meter_advance :: proc(p: ^Panel, s: dsp.Chain_Stats, dt: f32) {
 // ---------------------------------------------------------------------------
 
 // Fixed-point text without strconv's forced '+' sign.
+// Values that round to zero print as "0", never "-0.0".
 num_text :: proc(buf: []u8, v: f32, decimals: int) -> string {
-	s := strconv.write_float(buf, f64(v), 'f', decimals, 32)
+	k := math.pow(f32(10), f32(decimals))
+	r := math.round(v * k) / k
+	if r == 0 do r = 0 // -0 == 0, so this drops the sign
+	s := strconv.write_float(buf, f64(r), 'f', decimals, 32)
 	return len(s) > 0 && s[0] == '+' ? s[1:] : s
 }
 

@@ -45,19 +45,16 @@ WM_APP_SHOW        :: win.WM_APP + 3 // a second instance asks us to show the wi
 @(private) IDC_ARROW            :: 32512
 @(private) IDC_SIZENS           :: 32645
 @(private) HTCLIENT             :: 1
-@(private) WM_DWMCOLORIZATIONCOLORCHANGED :: 0x0320
-@(private) DWMWA_USE_IMMERSIVE_DARK_MODE  :: 20
-@(private) DWMWA_CAPTION_COLOR            :: 35
-@(private) RRF_RT_REG_BINARY              :: 0x08
+@(private) HTCAPTION            :: 2
+@(private) DWMWA_USE_IMMERSIVE_DARK_MODE   :: 20
+@(private) DWMWA_WINDOW_CORNER_PREFERENCE  :: 33
+@(private) DWMWCP_ROUND                    :: 2
 
 foreign import user32 "system:User32.lib"
 @(private, default_calling_convention = "system")
 foreign user32 {
-	AdjustWindowRectExForDpi :: proc(lpRect: ^win.RECT, dwStyle: win.DWORD, bMenu: win.BOOL, dwExStyle: win.DWORD, dpi: win.UINT) -> win.BOOL ---
-	SetCursor                :: proc(hCursor: win.HCURSOR) -> win.HCURSOR ---
+	SetCursor :: proc(hCursor: win.HCURSOR) -> win.HCURSOR ---
 }
-
-@(private, rodata) FACES := [2]win.wstring{"Segoe UI Variable Text", "Segoe UI"}
 
 App :: struct {
 	hinst:     win.HINSTANCE,
@@ -158,8 +155,6 @@ ui_shutdown :: proc(app: ^App) {
 	audio.engine_stop(app.engine)
 	save_now(app)
 	dib_destroy(app)
-	font_destroy(&app.fonts.body); font_destroy(&app.fonts.strong); font_destroy(&app.fonts.caption)
-	font_destroy(&app.fonts.small); font_destroy(&app.fonts.small_strong)
 }
 
 // ---------------------------------------------------------------------------
@@ -186,6 +181,17 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 
 	case win.WM_ERASEBKGND:
 		return 1 // the DIB covers the whole client area
+
+	case win.WM_NCCALCSIZE:
+		// No system frame or caption: the client area is the whole window and voz draws its
+		// own title bar. DWM still gives the window its shadow and (Win11) rounded corners.
+		if wp != 0 do return 0
+
+	case win.WM_NCHITTEST:
+		pt := win.POINT{win.GET_X_LPARAM(lp), win.GET_Y_LPARAM(lp)}
+		win.ScreenToClient(hwnd, &pt)
+		if app.panel.popup == .None && panel_caption_hit(f32(pt.x) / ui.s, f32(pt.y) / ui.s) do return HTCAPTION
+		return HTCLIENT
 
 	case win.WM_MOUSEMOVE:
 		if !app.tracking {
@@ -300,10 +306,6 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 			render(app, false)
 		}
 
-	case WM_DWMCOLORIZATIONCOLORCHANGED:
-		theme_load(app)
-		render(app, false)
-
 	case win.WM_ENDSESSION:
 		if wp != 0 do save_now(app) // logoff/shutdown inside the save debounce
 		return 0
@@ -377,6 +379,8 @@ render :: proc(app: ^App, meter_tick: bool) {
 	rect := win.RECT{c.x0, c.y0, c.x1, c.y1}
 	win.InvalidateRect(app.hwnd, &rect, false)
 
+	if res.minimize do show_window(app, false) // like the old minimize: hide to tray
+	if res.close do win.PostMessageW(app.hwnd, win.WM_CLOSE, 0, 0)
 	if res.params do params_changed(app) // the panel edited app.cfg.params in place
 	if res.capture >= 0 || res.playback >= 0 {
 		if res.capture >= 0 do config.name_set(&app.cfg.devices.capture, res.capture == 0 ? "" : m.capture[res.capture])
@@ -412,17 +416,13 @@ device_names :: proc(app: ^App, capture: bool) -> (names: []string, sel: int) {
 apply_dpi :: proc(app: ^App) {
 	s := f32(app.dpi) / 96
 	app.ui.s = s
-	font_init_gdi(&app.fonts.body,         1, 14 * s, win.FW_NORMAL, FACES[:])
-	font_init_gdi(&app.fonts.strong,       2, 14 * s, win.FW_SEMIBOLD, FACES[:])
-	font_init_gdi(&app.fonts.caption,      3, 12 * s, win.FW_NORMAL, FACES[:])
-	font_init_gdi(&app.fonts.small,        4, 10 * s, win.FW_NORMAL, FACES[:])
-	font_init_gdi(&app.fonts.small_strong, 5, 10 * s, win.FW_SEMIBOLD, FACES[:])
+	fonts_init(&app.fonts, s)
 	glyph_cache_reset(&app.gc)
 
+	// No frame (WM_NCCALCSIZE), so the window is exactly the panel. SWP_FRAMECHANGED makes
+	// Windows re-ask WM_NCCALCSIZE after creation.
 	w, h := i32(PANEL_W * s + 0.5), i32(PANEL_H * s + 0.5)
-	r := win.RECT{0, 0, w, h}
-	AdjustWindowRectExForDpi(&r, STYLE, false, 0, app.dpi)
-	win.SetWindowPos(app.hwnd, nil, 0, 0, r.right - r.left, r.bottom - r.top, win.SWP_NOZORDER | win.SWP_NOMOVE | win.SWP_NOACTIVATE)
+	win.SetWindowPos(app.hwnd, nil, 0, 0, w, h, win.SWP_NOZORDER | win.SWP_NOMOVE | win.SWP_NOACTIVATE | win.SWP_FRAMECHANGED)
 }
 
 @(private)
@@ -451,7 +451,7 @@ dib_destroy :: proc(app: ^App) {
 	app.canvas = {}
 }
 
-// Light/dark from AppsUseLightTheme, accent from the system palette; title bar follows.
+// voz's own palette, light or dark following AppsUseLightTheme.
 @(private)
 theme_load :: proc(app: ^App) {
 	light: u32 = 1
@@ -459,23 +459,12 @@ theme_load :: proc(app: ^App) {
 	win.RegGetValueW(win.HKEY_CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`,
 		"AppsUseLightTheme", win.RRF_RT_REG_DWORD, nil, &light, &size)
 	dark := light == 0
+	app.ui.th = theme_make(dark)
 
-	// AccentPalette: 8 RGBA entries, light3 .. dark3. WinUI uses Light2 on dark, Dark1 on light.
-	accent := dark ? DEFAULT_ACCENT_DARK : DEFAULT_ACCENT_LIGHT
-	pal: [32]u8
-	size = len(pal)
-	if win.RegGetValueW(win.HKEY_CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Explorer\Accent`,
-		"AccentPalette", RRF_RT_REG_BINARY, nil, &pal[0], &size) == 0 && size == 32 {
-		e := dark ? 1 : 4
-		accent = rgb(pal[e * 4], pal[e * 4 + 1], pal[e * 4 + 2])
-	}
-	app.ui.th = theme_make(dark, accent)
-
-	b := win.BOOL(dark)
+	b := win.BOOL(dark) // keeps the DWM border/shadow in the matching tone
 	win.DwmSetWindowAttribute(app.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &b, size_of(b))
-	bg := u32(app.ui.th.bg)
-	caption := (bg >> 16) & 0xFF | bg & 0xFF00 | (bg & 0xFF) << 16 // COLORREF is 0x00BBGGRR
-	win.DwmSetWindowAttribute(app.hwnd, DWMWA_CAPTION_COLOR, &caption, size_of(caption)) // Win11; ignored before
+	corner := u32(DWMWCP_ROUND) // Win11; ignored before
+	win.DwmSetWindowAttribute(app.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, size_of(corner))
 }
 
 // Visible and not minimized (Win+D minimizes without WM_SYSCOMMAND).

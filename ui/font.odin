@@ -1,16 +1,30 @@
-#+build !windows
 package ui
 
 import stbtt "vendor:stb/truetype"
 
-// stb_truetype backend. Used off Windows only, by tools/snapshot to render the UI to PNG.
+// The one font backend, on every platform: stb_truetype over Geist, which is compiled into the
+// binary. No system fonts, so text looks the same everywhere. Geist is OFL; see fonts/OFL.txt.
+
+@(private, rodata) GEIST_REGULAR  := #load("fonts/Geist-Regular.ttf")
+@(private, rodata) GEIST_SEMIBOLD := #load("fonts/Geist-SemiBold.ttf")
 
 Font_Impl :: struct {
 	info:  stbtt.fontinfo,
 	scale: f32,
 }
 
-font_init_stb :: proc(f: ^Font, id: u8, data: []u8, px: f32) -> bool {
+// Sets up every font for DPI scale s. Call again on a DPI change, then reset the glyph cache.
+fonts_init :: proc(f: ^Fonts, s: f32) {
+	font_init(&f.body,         1, GEIST_REGULAR,  14 * s)
+	font_init(&f.strong,       2, GEIST_SEMIBOLD, 14 * s)
+	font_init(&f.caption,      3, GEIST_REGULAR,  12 * s)
+	font_init(&f.small,        4, GEIST_REGULAR,  10.5 * s)
+	font_init(&f.small_strong, 5, GEIST_SEMIBOLD, 10.5 * s)
+	font_init(&f.title,        6, GEIST_SEMIBOLD, 15 * s)
+}
+
+@(private)
+font_init :: proc(f: ^Font, id: u8, data: []u8, px: f32) -> bool {
 	f.id, f.px = id, px
 	if !stbtt.InitFont(&f.impl.info, raw_data(data), stbtt.GetFontOffsetForIndex(raw_data(data), 0)) do return false
 	f.impl.scale = stbtt.ScaleForMappingEmToPixels(&f.impl.info, px)
