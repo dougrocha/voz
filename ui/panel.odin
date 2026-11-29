@@ -184,7 +184,7 @@ panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) 
 	if kind == .Ok && m.muted {
 		status, kind = "Muted", .Error
 	} else if kind == .Ok && panel_out_muted(m) {
-		status, kind = "Push to talk", .Error
+		status, kind = "Push to talk: hold the key to speak", .Error
 	} else if m.params.bypass && kind == .Ok {
 		status, kind = "Bypassed", .Warn
 	} else if p.ns_suspended && kind == .Ok {
@@ -287,7 +287,7 @@ title_bar :: proc(ui: ^Ui, m: ^Panel_Model) -> (minimize, close, bypass, mute: b
 	label(ui, &ui.f.title, 40, cy, "voz", th.text)
 	bypass = title_button(ui, u32(Ctl.Bypass), title_button_rect(.Bypass), "Bypass", m.params.bypass, th.amber)
 	// Solid red when muted; tinted while push-to-talk holds the output silent.
-	mute = title_button(ui, u32(Ctl.Mute), title_button_rect(.Mute), !m.muted && panel_out_muted(m) ? "PTT" : "Mute", m.muted, th.red, panel_out_muted(m))
+	mute = title_button(ui, u32(Ctl.Mute), title_button_rect(.Mute), "Mute", m.muted, th.red, panel_out_muted(m))
 	minimize = caption_button(ui, u32(Ctl.Minimize), caption_rect(.Minimize), .Minimize)
 	close    = caption_button(ui, u32(Ctl.Close), caption_rect(.Close), .Close)
 	return
@@ -484,8 +484,8 @@ meter :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (changed: bool) {
 	// No card: the meter sits on the window, so the controls are the only surfaces.
 	cr := meter_card()
 	IN_X :: f32(16 + 34); BAR_W :: f32(18)
-	GR_X :: IN_X + BAR_W + 12; GR_W :: f32(6)
-	OUT_X :: GR_X + GR_W + 12
+	GR_X :: IN_X + BAR_W + 8; GR_W :: f32(6)
+	OUT_X :: GR_X + GR_W + 8
 	PILL_X :: OUT_X + BAR_W + 6
 	top, bot := cr.y + 22, cr.y + cr.h - 20
 
@@ -524,14 +524,13 @@ meter :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (changed: bool) {
 
 	// Threshold lines across all three bars. Gate first so the compressor line wins on overlap.
 	// A handle lights with its row: hovering either one shows the other.
-	changed |= threshold(ui, .Gate_Line, &pr.gate_thresh_db, top, bot, IN_X, PILL_X, "G", pr.gate_on, &p.link, .Gate)
-	changed |= threshold(ui, .Comp_Line, &pr.comp_thresh_db, top, bot, IN_X, PILL_X, "C", pr.comp_on, &p.link, .Comp)
+	changed |= threshold(ui, .Gate_Line, &pr.gate_thresh_db, top, bot, IN_X, PILL_X, "Gate", pr.gate_on && !pr.bypass, &p.link, .Gate)
+	changed |= threshold(ui, .Comp_Line, &pr.comp_thresh_db, top, bot, IN_X, PILL_X, "Comp", pr.comp_on && !pr.bypass, &p.link, .Comp)
 
 	lg := cr.y + cr.h - 6 // baseline on the surface bottom
 	label(ui, &ui.f.small_strong, IN_X + BAR_W / 2, lg, "IN", th.sub, .Center)
-	label(ui, &ui.f.small_strong, GR_X + GR_W / 2, lg, "GR", th.sub, .Center)
 	out_text, out_ink := "OUT", th.sub
-	if panel_out_muted(m) do out_text, out_ink = m.muted ? "OUT" : "PTT", th.red
+	if panel_out_muted(m) do out_ink = th.red
 	label(ui, &ui.f.small_strong, OUT_X + BAR_W / 2, lg, out_text, out_ink, .Center)
 	return
 }
@@ -564,7 +563,7 @@ seg_bar :: proc(ui: ^Ui, x, w, top, bot, level_db, peak_db, dim_db: f32, lit: Co
 threshold :: proc(ui: ^Ui, id: Ctl, db: ^f32, top, bot, bx, px: f32, tag: string, on: bool, link: ^Link, mine: Link) -> bool {
 	th := &ui.th
 	y := top + (bot - top) * clamp(db^ / METER_DB_MIN, 0, 1)
-	PW, PH :: f32(50), f32(20)
+	PW, PH :: f32(66), f32(20)
 	hit := Rect{bx - 4, y - 7, px + PW - bx + 4, 14}
 	it := interact(ui, u32(id), hit)
 	if it.hover || it.held do ui.cursor = .Resize_NS
@@ -592,10 +591,10 @@ threshold :: proc(ui: ^Ui, id: Ctl, db: ^f32, top, bot, bx, px: f32, tag: string
 	solid := active
 	fill_rrect(ui.c, S(ui, pill), PH / 2 * ui.s, solid ? th.text : th.ctrl_hover)
 	ink := solid ? th.on_accent : (on ? th.text : th.faint)
-	label(ui, &ui.f.small_strong, px + 9, y, tag, with_alpha(ink, 0.6))
+	label(ui, &ui.f.small_strong, px + 8, y, tag, with_alpha(ink, 0.6))
 	num: [16]u8
 	is_whole := db^ == math.floor(db^)
-	label(ui, &ui.f.small_strong, px + PW - 9, y, num_text(num[:], db^, is_whole ? 0 : 1), ink, .Right)
+	label(ui, &ui.f.small_strong, px + PW - 8, y, num_text(num[:], db^, is_whole ? 0 : 1), ink, .Right)
 	return changed
 }
 
