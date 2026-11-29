@@ -9,24 +9,20 @@ import "../audio"
 import "../config"
 import "../shared"
 
-// Win32 host for the custom-drawn panel: one window, one DIB we render into, BitBlt on paint.
-// The UI thread blocks in GetMessageW. Timers: meter (only while visible), save debounce,
-// device-change debounce, bounded device retry. Hidden in the tray: no wakeups, no DIB.
-
 WM_APP_TRAY        :: win.WM_APP + 1
 WM_APP_DEVICE_LOST :: win.WM_APP + 2
-WM_APP_SHOW        :: win.WM_APP + 3 // a second instance asks us to show the window
+WM_APP_SHOW        :: win.WM_APP + 3
 
 @(private) TIMER_METER     :: 1
 @(private) TIMER_SAVE      :: 2
 @(private) TIMER_RETRY     :: 3
 @(private) TIMER_DEVCHANGE :: 4
 
-@(private) METER_MS     :: 33   // ~30 Hz, only while visible
+@(private) METER_MS     :: 33
 @(private) SAVE_MS      :: 1000 // debounce after the last edit
 @(private) DEVCHANGE_MS :: 500  // WM_DEVICECHANGE arrives in bursts
 @(private) RETRY_MS     :: 2000 // device missing: try to reopen
-@(private) RETRY_MAX    :: 30   // then wait for a device change or the window opening
+@(private) RETRY_MAX    :: 30
 
 @(private) TRAY_ID :: 1
 @(private) ICON_ID :: 1 // resources.rc
@@ -60,13 +56,12 @@ App :: struct {
 	hinst:     win.HINSTANCE,
 	hwnd:      win.HWND,
 	tray:      win.NOTIFYICONDATAW,
-	tip_bypass: bool,     // what the tooltip shows; Explorer is only told when this changes
+	tip_bypass: bool,
 	dpi:       u32,
 	visible:   bool,
 	taskbar_created: u32, // re-add the tray icon when Explorer restarts
-	tracking:  bool,      // TrackMouseEvent armed
+	mouse_leave_armed: bool,
 
-	// Rendering. The DIB exists only while the window is visible.
 	mem_dc:    win.HDC,
 	dib:       win.HBITMAP,
 	canvas:    Canvas,
@@ -77,10 +72,10 @@ App :: struct {
 	last_tick: time.Tick,
 	cursor_arrow, cursor_ns: win.HCURSOR,
 
-	cfg:       config.Config,   // UI-owned copy of params
+	cfg:       config.Config,
 	cfg_path:  config.Path,     // empty if %APPDATA% couldn't be resolved: never saves
 	devices:   audio.Device_List,
-	capture_names:  [audio.MAX_DEVICES + 1]string, // views into devices; [0] = default/auto
+	capture_names:  [audio.MAX_DEVICES + 1]string,
 	playback_names: [audio.MAX_DEVICES + 1]string,
 	open_capture:   config.Name, // what the engine has open right now
 	open_playback:  config.Name,
@@ -88,18 +83,17 @@ App :: struct {
 	exchange:  ^shared.Param_Exchange,
 	meters:    ^shared.Meters,
 	save_pending: bool,
-	retries_left: int,          // bounded device retry; 0 = timer off
+	retries_left: int,
 	status_buf:   [96]u8,
 	status_len:   int,
 	status_kind:  Status_Kind,
-	ctx:       runtime.Context, // context for wnd_proc (main may install a panic allocator)
+	ctx:       runtime.Context,
 }
 
 @(private) g_app: ^App // the one window; wnd_proc has no other way in
 
 @(private) STYLE :: win.WS_OVERLAPPED | win.WS_CAPTION | win.WS_SYSMENU | win.WS_MINIMIZEBOX
 
-// Registers the class, creates the window + tray icon, opens the audio devices.
 ui_init :: proc(app: ^App, show: bool) -> bool {
 	g_app = app
 	app.ctx = context
@@ -180,7 +174,7 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 		return 0
 
 	case win.WM_ERASEBKGND:
-		return 1 // the DIB covers the whole client area
+		return 1
 
 	case win.WM_NCCALCSIZE:
 		// No system frame or caption: the client area is the whole window and voz draws its
@@ -194,16 +188,16 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 		return HTCLIENT
 
 	case win.WM_MOUSEMOVE:
-		if !app.tracking {
+		if !app.mouse_leave_armed {
 			tme := win.TRACKMOUSEEVENT{cbSize = size_of(win.TRACKMOUSEEVENT), dwFlags = win.TME_LEAVE, hwndTrack = hwnd}
-			app.tracking = bool(win.TrackMouseEvent(&tme))
+			app.mouse_leave_armed = bool(win.TrackMouseEvent(&tme))
 		}
 		mouse_at(app, f32(win.GET_X_LPARAM(lp)), f32(win.GET_Y_LPARAM(lp)))
 		render(app, false)
 		return 0
 
 	case win.WM_MOUSELEAVE:
-		app.tracking = false
+		app.mouse_leave_armed = false
 		if !ui.down { ui.mx, ui.my = -1, -1; render(app, false) }
 		return 0
 
@@ -250,8 +244,6 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 		switch wp {
 		case TIMER_METER:
 			render(app, true)
-			// An unplugged explicit device can stop without any notification. We already pay
-			// for this timer while visible, so check here instead of polling in the tray.
 			if audio.engine_state(app.engine) == .Running && !audio.engine_running(app.engine) {
 				if !reconcile(app) do retry_arm(app)
 			}
@@ -311,11 +303,11 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 		return 0
 
 	case win.WM_SYSCOMMAND:
-		if wp & 0xFFF0 == win.SC_MINIMIZE { show_window(app, false); return 0 } // minimize = hide to tray
+		if wp & 0xFFF0 == win.SC_MINIMIZE { show_window(app, false); return 0 }
 
 	case win.WM_CLOSE:
-		if app.cfg.close_quits do win.DestroyWindow(hwnd) // exits, like Quit in the tray menu
-		else do show_window(app, false)                // hides; quit lives in the tray menu
+		if app.cfg.close_quits do win.DestroyWindow(hwnd)
+		else do show_window(app, false)
 		return 0
 
 	case win.WM_DPICHANGED:
@@ -341,17 +333,11 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 	return win.DefWindowProcW(hwnd, msg, wp, lp)
 }
 
-// ---------------------------------------------------------------------------
-// Rendering
-// ---------------------------------------------------------------------------
-
 @(private)
 mouse_at :: proc(app: ^App, x, y: f32) {
 	app.ui.mx, app.ui.my = x / app.ui.s, y / app.ui.s
 }
 
-// Runs the panel and presents. meter_tick: fresh meter read, redraw only the meter card.
-// A no-op while hidden (no DIB).
 @(private)
 render :: proc(app: ^App, meter_tick: bool) {
 	if app.canvas.px == nil do return
@@ -367,9 +353,8 @@ render :: proc(app: ^App, meter_tick: bool) {
 		m.dt = f32(time.duration_seconds(time.tick_diff(app.last_tick, now)))
 		app.last_tick = now
 		m.stats, m.stats_new = shared.meters_load(app.meters), true
-		// Popups and drags only live in the right column and redraw on their own input,
-		// so a tick only ever needs the meter card.
-		app.canvas.clip = panel_meter_clip(&app.ui)
+		if app.panel.popup == .None && app.ui.active == 0 do app.canvas.clip = panel_meter_clip(&app.ui)
+		else do canvas_full_clip(&app.canvas) // a popup or drag may overlap the meter
 	} else {
 		canvas_full_clip(&app.canvas)
 	}
@@ -379,19 +364,18 @@ render :: proc(app: ^App, meter_tick: bool) {
 	rect := win.RECT{c.x0, c.y0, c.x1, c.y1}
 	win.InvalidateRect(app.hwnd, &rect, false)
 
-	if res.minimize do show_window(app, false) // like the old minimize: hide to tray
+	if res.minimize do show_window(app, false)
 	if res.close do win.PostMessageW(app.hwnd, win.WM_CLOSE, 0, 0)
-	if res.params do params_changed(app) // the panel edited app.cfg.params in place
+	if res.params do params_changed(app)
 	if res.capture >= 0 || res.playback >= 0 {
 		if res.capture >= 0 do config.name_set(&app.cfg.devices.capture, res.capture == 0 ? "" : m.capture[res.capture])
 		if res.playback >= 0 do config.name_set(&app.cfg.devices.playback, res.playback == 0 ? "" : m.playback[res.playback])
 		if !reconcile(app) do retry_arm(app)
 		arm_save(app)
-		render(app, false) // show the new selection and status
+		render(app, false)
 	}
 }
 
-// Name list for a combo ([0] = default/auto) and the index of the saved choice.
 @(private)
 device_names :: proc(app: ^App, capture: bool) -> (names: []string, sel: int) {
 	d := &app.devices
@@ -411,7 +395,6 @@ device_names :: proc(app: ^App, capture: bool) -> (names: []string, sel: int) {
 	return
 }
 
-// Physical canvas size for the current DPI.
 @(private)
 apply_dpi :: proc(app: ^App) {
 	s := f32(app.dpi) / 96
@@ -442,7 +425,6 @@ dib_create :: proc(app: ^App) {
 	canvas_full_clip(&app.canvas)
 }
 
-// Hidden windows keep no pixels around.
 @(private)
 dib_destroy :: proc(app: ^App) {
 	if app.mem_dc != nil do win.DeleteDC(app.mem_dc)
@@ -451,7 +433,6 @@ dib_destroy :: proc(app: ^App) {
 	app.canvas = {}
 }
 
-// voz's own palette, light or dark following AppsUseLightTheme.
 @(private)
 theme_load :: proc(app: ^App) {
 	light: u32 = 1
@@ -461,13 +442,13 @@ theme_load :: proc(app: ^App) {
 	dark := light == 0
 	app.ui.th = theme_make(dark)
 
-	b := win.BOOL(dark) // keeps the DWM border/shadow in the matching tone
+	b := win.BOOL(dark)
 	win.DwmSetWindowAttribute(app.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &b, size_of(b))
 	corner := u32(DWMWCP_ROUND) // Win11; ignored before
 	win.DwmSetWindowAttribute(app.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, size_of(corner))
 }
 
-// Visible and not minimized (Win+D minimizes without WM_SYSCOMMAND).
+// Win+D minimizes without WM_SYSCOMMAND.
 @(private)
 window_shown :: proc(app: ^App) -> bool {
 	return app.visible && !win.IsIconic(app.hwnd)
@@ -478,16 +459,15 @@ show_window :: proc(app: ^App, show: bool) {
 	app.visible = show
 	if show {
 		if app.dib == nil do dib_create(app)
-		// The window opening is when an unnoticed dead device gets picked up.
 		if !audio.engine_running(app.engine) && !reconcile(app) do retry_arm(app)
-		shared.meters_load(app.meters) // drop the peak held while hidden
+		shared.meters_reset(app.meters)
 		app.last_tick = time.tick_now()
 		render(app, false)
 		win.ShowWindow(app.hwnd, win.SW_RESTORE)
 		win.SetForegroundWindow(app.hwnd)
 		win.SetTimer(app.hwnd, TIMER_METER, METER_MS, nil)
 	} else {
-		win.KillTimer(app.hwnd, TIMER_METER) // zero wakeups in the tray
+		win.KillTimer(app.hwnd, TIMER_METER)
 		win.ShowWindow(app.hwnd, win.SW_HIDE)
 		app.panel.popup = .None
 		dib_destroy(app)
@@ -521,9 +501,7 @@ playback_target :: proc(app: ^App) -> ^audio.Device_Info {
 	return nil
 }
 
-// Make the open devices match the wanted ones. Restarts only on a mismatch or a dead device,
-// so it's cheap to call from every trigger (startup, device change, loss, window shown).
-// Doesn't redraw; callers that can run while the window is up do.
+// Make the open devices match the wanted ones. Restarts only on a mismatch or a dead device.
 @(private)
 reconcile :: proc(app: ^App) -> bool {
 	audio.engine_enumerate(app.engine, &app.devices)
@@ -561,11 +539,6 @@ reconcile :: proc(app: ^App) -> bool {
 	return ok
 }
 
-// ---------------------------------------------------------------------------
-// Params, status, saving
-// ---------------------------------------------------------------------------
-
-// Applies app.cfg.params: the audio thread, the tray tooltip and the config file.
 @(private)
 params_changed :: proc(app: ^App) {
 	shared.exchange_publish(app.exchange, app.cfg.params)
@@ -573,7 +546,6 @@ params_changed :: proc(app: ^App) {
 	arm_save(app)
 }
 
-// Bounded retry: RETRY_MAX ticks, then idle until a device change or the window opens.
 @(private)
 retry_arm :: proc(app: ^App) {
 	app.retries_left = RETRY_MAX
@@ -625,7 +597,6 @@ tray_add :: proc(app: ^App, icon: win.HICON) {
 	win.Shell_NotifyIconW(win.NIM_SETVERSION, t)
 }
 
-// The tooltip only shows bypass, so Explorer is only called when that flips.
 @(private)
 tray_tip :: proc(app: ^App) {
 	if app.cfg.params.bypass == app.tip_bypass do return
@@ -687,8 +658,6 @@ hotkey_action :: proc(app: ^App, action: config.Hotkey_Action) {
 	case .Toggle_Bypass: set_bypass(app, !app.cfg.params.bypass)
 	}
 }
-
-// ---------------------------------------------------------------------------
 
 @(private)
 wstr_is :: proc(w: win.wstring, s: string) -> bool {

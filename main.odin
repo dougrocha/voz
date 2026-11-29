@@ -10,8 +10,8 @@ import "shared"
 import "ui"
 
 // All long-lived state is global and fixed-size. Nothing is heap allocated after init.
-g_exchange: shared.Param_Exchange // UI → audio params
-g_meters:   shared.Meters         // audio → UI levels
+g_exchange: shared.Param_Exchange
+g_meters:   shared.Meters
 g_engine:   audio.Engine
 g_app:      ui.App
 
@@ -22,7 +22,6 @@ foreign kernel32 {
 }
 
 main :: proc() {
-	// One instance: a second launch just brings the first one's window up.
 	CreateMutexW(nil, false, "Local\\voz.single-instance")
 	if win.GetLastError() == win.ERROR_ALREADY_EXISTS {
 		if h := win.FindWindowW("voz", nil); h != nil do win.PostMessageW(h, ui.WM_APP_SHOW, 0, 0)
@@ -30,7 +29,7 @@ main :: proc() {
 	}
 
 	g_app.cfg = config.config_default()
-	have_cfg := config.config_path(&g_app.cfg_path) && config.config_load(&g_app.cfg_path, &g_app.cfg)
+	first_run := !(config.config_path(&g_app.cfg_path) && config.config_load(&g_app.cfg_path, &g_app.cfg))
 
 	shared.exchange_init(&g_exchange, g_app.cfg.params)
 	g_app.exchange = &g_exchange
@@ -49,8 +48,7 @@ main :: proc() {
 		context.temp_allocator = mem.panic_allocator()
 	}
 
-	// First run (no config file) shows the window so there's something to find.
-	if !ui.ui_init(&g_app, !have_cfg || !g_app.cfg.start_minimized) {
+	if !ui.ui_init(&g_app, first_run || !g_app.cfg.start_minimized) {
 		win.MessageBoxW(nil, "Couldn't create the window.", "voz", win.MB_ICONERROR)
 		return
 	}

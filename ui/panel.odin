@@ -9,10 +9,11 @@ import "../dsp"
 // the canvas. Main page = meter + essentials; Advanced page replaces the right column.
 
 PANEL_W :: 640
-PANEL_H :: 518 // HEADER replaces the old 16 px top margin
+PANEL_H :: 518
 
 METER_DB_MIN :: f32(-60)
-HEADER       :: 44 // voz draws its own title bar; the platform host makes it draggable
+CLIP_WARN_DB :: f32(-3)
+HEADER       :: 44
 
 Page :: enum u8 { Main, Advanced }
 Popup :: enum u8 { None, Capture, Playback }
@@ -61,7 +62,7 @@ Panel_Result :: struct {
 	params:   bool, // params changed: publish + save
 	capture:  int,  // new selection or -1
 	playback: int,
-	minimize: bool, // title bar buttons
+	minimize: bool,
 	close:    bool,
 }
 
@@ -127,7 +128,6 @@ panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) 
 	return
 }
 
-// True where a press should drag the window: the title bar, minus its buttons. Logical units.
 panel_caption_hit :: proc "contextless" (x, y: f32) -> bool {
 	return y >= 0 && y < HEADER && x < caption_rect(.Minimize).x
 }
@@ -140,7 +140,6 @@ caption_rect :: proc "contextless" (b: Caption_Button) -> Rect {
 	return {x, 6, W, HEADER - 12}
 }
 
-// Wordmark + window buttons. The mark is three bars, a tiny level meter.
 @(private)
 title_bar :: proc(ui: ^Ui) -> (minimize, close: bool) {
 	th := &ui.th
@@ -261,11 +260,6 @@ slider_row :: proc(ui: ^Ui, id: Ctl, RX, RW, cy: f32, name: string, v: ^f32, lo,
 	return changed
 }
 
-// ---------------------------------------------------------------------------
-// Meter: segmented IN and OUT bars, gain reduction (GR) hanging from the top between them,
-// draggable gate (amber, "G") and compressor (red, "C") threshold lines across both bars.
-// ---------------------------------------------------------------------------
-
 @(private)
 meter :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (changed: bool) {
 	th := &ui.th
@@ -283,49 +277,43 @@ meter :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (changed: bool) {
 		label(ui, &ui.f.small_strong, rx, cr.y + 18, "VOICE", talking ? th.green : th.faint, .Right)
 		tw := text_width(ui.gc, &ui.f.small_strong, "VOICE") / ui.s
 		dx, dy := (rx - tw - 8) * ui.s, (cr.y + 18) * ui.s
-		if talking do fill_circle(ui.c, dx, dy, 6 * ui.s, with_alpha(th.green, 0.25)) // glow
+		if talking do fill_circle(ui.c, dx, dy, 6 * ui.s, with_alpha(th.green, 0.25))
 		fill_circle(ui.c, dx, dy, 3.5 * ui.s, talking ? th.green : th.disabled)
 	}
 
 	top, bot := cr.y + 40, cr.y + cr.h - 30
 	ydb :: proc(top, bot, db: f32) -> f32 { return top + (bot - top) * clamp(db / METER_DB_MIN, 0, 1) }
-	IX :: f32(16 + 38); BW :: f32(18) // IN
-	GX :: IX + BW + 8;  GW :: f32(6)  // GR
-	OX :: GX + GW + 8                  // OUT
-	PX :: OX + BW + 6                  // threshold pills
+	IN_X :: f32(16 + 38); BAR_W :: f32(18)
+	GR_X :: IN_X + BAR_W + 8;  GR_W :: f32(6)
+	OUT_X :: GR_X + GR_W + 8
+	PILL_X :: OUT_X + BAR_W + 6
 
 	for db := f32(0); db >= METER_DB_MIN; db -= 10 {
 		num: [8]u8
 		y := ydb(top, bot, db)
-		label(ui, &ui.f.small, IX - 10, y, num_text(num[:], db, 0), th.faint, .Right)
-		fill_rect(ui.c, S(ui, {IX - 6, y - 0.5, 3, 1}), th.disabled)
+		label(ui, &ui.f.small, IN_X - 10, y, num_text(num[:], db, 0), th.faint, .Right)
+		fill_rect(ui.c, S(ui, {IN_X - 6, y - 0.5, 3, 1}), th.disabled)
 	}
 
-	// Below the gate line is dimmed (the gate is closing there). On IN, segments above the
-	// compressor threshold light red; on OUT, only the last 3 dB before clipping do.
 	gate_db := pr.gate_on ? pr.gate_thresh_db : METER_DB_MIN
-	seg_bar(ui, IX, BW, top, bot, p.in_db, p.peak_db, gate_db, pr.comp_on ? pr.comp_thresh_db : -3, th.green, th.red)
-	seg_bar(ui, OX, BW, top, bot, p.out_db, METER_DB_MIN, METER_DB_MIN, -3, th.accent, th.red)
+	seg_bar(ui, IN_X, BAR_W, top, bot, p.in_db, p.peak_db, gate_db, pr.comp_on ? pr.comp_thresh_db : CLIP_WARN_DB, th.green, th.red)
+	seg_bar(ui, OUT_X, BAR_W, top, bot, p.out_db, METER_DB_MIN, METER_DB_MIN, CLIP_WARN_DB, th.accent, th.red)
 
-	// Gain reduction, scaled like the dB axis so 6 dB of GR spans 6 dB of scale.
-	fill_rrect(ui.c, S(ui, {GX, top - 2, GW, bot - top + 4}), 3 * ui.s, th.meter_bg)
+	fill_rrect(ui.c, S(ui, {GR_X, top - 2, GR_W, bot - top + 4}), 3 * ui.s, th.meter_bg)
 	grh := (bot - top) * clamp(p.gr_db / -METER_DB_MIN, 0, 1)
-	if grh > 0.5 do fill_rrect(ui.c, S(ui, {GX + 1, top, GW - 2, grh}), 2 * ui.s, th.red)
+	if grh > 0.5 do fill_rrect(ui.c, S(ui, {GR_X + 1, top, GR_W - 2, grh}), 2 * ui.s, th.red)
 
 	// Threshold lines. Gate first so the compressor line wins when they overlap.
-	changed |= threshold(ui, .Gate_Line, &pr.gate_thresh_db, top, bot, IX, PX, th.amber, "G", pr.gate_on)
-	changed |= threshold(ui, .Comp_Line, &pr.comp_thresh_db, top, bot, IX, PX, th.red, "C", pr.comp_on)
+	changed |= threshold(ui, .Gate_Line, &pr.gate_thresh_db, top, bot, IN_X, PILL_X, th.amber, "G", pr.gate_on)
+	changed |= threshold(ui, .Comp_Line, &pr.comp_thresh_db, top, bot, IN_X, PILL_X, th.red, "C", pr.comp_on)
 
-	// Column labels instead of a legend.
 	lg := cr.y + cr.h - 15
-	label(ui, &ui.f.small_strong, IX + BW / 2, lg, "IN", th.sub, .Center)
-	label(ui, &ui.f.small, GX + GW / 2, lg, "GR", th.faint, .Center)
-	label(ui, &ui.f.small_strong, OX + BW / 2, lg, "OUT", th.sub, .Center)
+	label(ui, &ui.f.small_strong, IN_X + BAR_W / 2, lg, "IN", th.sub, .Center)
+	label(ui, &ui.f.small, GR_X + GR_W / 2, lg, "GR", th.faint, .Center)
+	label(ui, &ui.f.small_strong, OUT_X + BAR_W / 2, lg, "OUT", th.sub, .Center)
 	return
 }
 
-// One LED-style bar: segments lit up to level_db, `hot` at or above hot_db, dimmed below dim_db.
-// The segment holding peak_db lights in the text colour. Segments snap to physical pixels.
 @(private)
 seg_bar :: proc(ui: ^Ui, x, w, top, bot, level_db, peak_db, dim_db, hot_db: f32, base, hot: Color) {
 	th := &ui.th
@@ -336,22 +324,21 @@ seg_bar :: proc(ui: ^Ui, x, w, top, bot, level_db, peak_db, dim_db, hot_db: f32,
 	gap   := max(math.round(s), 1)
 	x0, x1 := math.round(x * s), math.round((x + w) * s)
 	ptop, pbot := top * s, bot * s
-	seg_db := -METER_DB_MIN * pitch / (pbot - ptop) // dB spanned by one segment
+	seg_db := -METER_DB_MIN * pitch / (pbot - ptop)
 	unlit := mix(th.meter_bg, th.text, th.dark ? 0.06 : 0.08)
 	show_peak := peak_db > METER_DB_MIN + 0.5
 
 	for y1 := math.round(pbot); y1 - pitch + gap >= ptop - 0.5; y1 -= pitch {
 		y0 := y1 - pitch + gap
-		db := METER_DB_MIN * ((y0 + y1) * 0.5 - ptop) / (pbot - ptop) // dB at the segment's centre
+		center_db := METER_DB_MIN * ((y0 + y1) * 0.5 - ptop) / (pbot - ptop)
 		col := unlit
-		if db <= level_db do col = db >= hot_db ? hot : base
-		if show_peak && db <= peak_db && db > peak_db - seg_db do col = th.text
-		if db < dim_db do col = mix(th.meter_bg, col, col == unlit ? 0.5 : 0.4)
+		if center_db <= level_db do col = center_db >= hot_db ? hot : base
+		if show_peak && center_db <= peak_db && center_db > peak_db - seg_db do col = th.text
+		if center_db < dim_db do col = mix(th.meter_bg, col, col == unlit ? 0.5 : 0.4)
 		fill_rect(ui.c, {x0, y0, x1 - x0, y1 - y0}, col)
 	}
 }
 
-// A horizontal draggable line + "G -45" style pill. Disabled stages draw faded and still drag.
 @(private)
 threshold :: proc(ui: ^Ui, id: Ctl, db: ^f32, top, bot, bx, px: f32, col: Color, tag: string, on: bool) -> bool {
 	y := top + (bot - top) * clamp(db^ / METER_DB_MIN, 0, 1)
@@ -406,11 +393,9 @@ meter_advance :: proc(p: ^Panel, s: dsp.Chain_Stats, dt: f32) {
 // ---------------------------------------------------------------------------
 
 // Fixed-point text without strconv's forced '+' sign.
-// Values that round to zero print as "0", never "-0.0".
 num_text :: proc(buf: []u8, v: f32, decimals: int) -> string {
 	k := math.pow(f32(10), f32(decimals))
-	r := math.round(v * k) / k
-	if r == 0 do r = 0 // -0 == 0, so this drops the sign
+	r := drop_negative_zero(math.round(v * k) / k)
 	s := strconv.write_float(buf, f64(r), 'f', decimals, 32)
 	return len(s) > 0 && s[0] == '+' ? s[1:] : s
 }
@@ -432,4 +417,9 @@ eq_label :: proc(buf: []u8, b: ^dsp.EQ_Band) -> string {
 	case .Peaking, .Off:
 	}
 	return string(buf[:n])
+}
+
+@(private)
+drop_negative_zero :: #force_inline proc "contextless" (v: f32) -> f32 {
+	return v == 0 ? 0 : v
 }

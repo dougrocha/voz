@@ -2,8 +2,7 @@ package ui
 
 import stbtt "vendor:stb/truetype"
 
-// The one font backend, on every platform: stb_truetype over Geist, which is compiled into the
-// binary. No system fonts, so text looks the same everywhere. Geist is OFL; see fonts/OFL.txt.
+// Geist is OFL; see fonts/OFL.txt.
 
 @(private, rodata) GEIST_REGULAR  := #load("fonts/Geist-Regular.ttf")
 @(private, rodata) GEIST_SEMIBOLD := #load("fonts/Geist-SemiBold.ttf")

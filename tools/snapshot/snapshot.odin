@@ -1,8 +1,5 @@
 package snapshot
 
-// Renders the voz window to PNGs, on any OS, for design review:
-//   odin run tools/snapshot -- <out_dir> [scale]
-
 import "core:fmt"
 import "core:os"
 import "core:strconv"

@@ -95,3 +95,9 @@ store_max :: #force_inline proc "contextless" (dst: ^u32, v: f32) {
 		cur = prev
 	}
 }
+
+// Drops the peaks held while nobody was reading.
+meters_reset :: proc(m: ^Meters) {
+	sync.atomic_store_explicit(&m.in_peak, 0, .Relaxed)
+	sync.atomic_store_explicit(&m.out_peak, 0, .Relaxed)
+}
