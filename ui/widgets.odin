@@ -163,11 +163,10 @@ slider :: proc(ui: ^Ui, id: u32, r: Rect, v: ^f32, lo, hi, step: f32, enabled :=
 	return changed
 }
 
-toggle :: proc(ui: ^Ui, id: u32, x, cy: f32, text: string, v: ^bool) -> bool {
+toggle :: proc(ui: ^Ui, id: u32, x, cy: f32, v: ^bool) -> bool {
 	th := &ui.th
 	TW, TH :: 36, 20
-	lw := len(text) > 0 ? 10 + text_width(ui.gc, &ui.f.body, text) / ui.s : 0
-	it := interact(ui, id, {x, cy - 16, TW + lw, 32})
+	it := interact(ui, id, {x, cy - 16, TW, 32})
 	if it.clicked do v^ = !v^
 
 	pill := S(ui, {x, cy - TH / 2, TW, TH})
@@ -180,7 +179,6 @@ toggle :: proc(ui: ^Ui, id: u32, x, cy: f32, text: string, v: ^bool) -> bool {
 		stroke_rrect(ui.c, pill, TH / 2 * ui.s, max(1, ui.s), th.faint)
 		fill_circle(ui.c, (x + 10) * ui.s, cy * ui.s, (knob - 1) * ui.s, th.sub)
 	}
-	if len(text) > 0 do label(ui, &ui.f.body, x + TW + 10, cy, text, th.text)
 	return it.clicked
 }
 

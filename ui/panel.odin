@@ -18,6 +18,7 @@ HEADER       :: 44
 
 Page :: enum u8 { Main, Advanced, Monitor, Shortcuts }
 Popup :: enum u8 { None, Capture, Playback, Monitor }
+Status_Kind :: enum u8 { Ok, Warn, Error }
 
 Ctl :: enum u32 {
 	None,
@@ -116,10 +117,9 @@ panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) 
 	fill_rect(ui.c, S(ui, {0, 0, PANEL_W, PANEL_H}), th.bg)
 
 	ui.blocked = p.popup != .None
-	bypass, mute: bool
-	res.minimize, res.close, bypass, mute = title_bar(ui, m)
+	bypass: bool
+	res.minimize, res.close, bypass, res.mute = title_bar(ui, m)
 	if bypass { m.params.bypass = !m.params.bypass; res.params = true }
-	if mute do res.mute = true
 	if meter(ui, p, m) do res.params = true
 
 	RX :: 16 + 160 + 12
@@ -191,8 +191,7 @@ title_button_rect :: proc "contextless" (b: Title_Button) -> Rect {
 title_button :: proc(ui: ^Ui, id: u32, r: Rect, text: string, on: bool, on_col: Color) -> bool {
 	th := &ui.th
 	it := interact(ui, id, r)
-	ink: Color
-	fill: Color
+	fill, ink: Color
 	switch {
 	case on:
 		fill, ink = with_alpha(on_col, th.dark ? 0.2 : 0.14), on_col
@@ -311,7 +310,7 @@ row_label :: proc(ui: ^Ui, RX, cy: f32, name: string, enabled := true) {
 @(private)
 switch_row :: proc(ui: ^Ui, id: Ctl, RX, RW, cy: f32, name: string, v: ^bool) -> bool {
 	row_label(ui, RX, cy, name)
-	return toggle(ui, u32(id), RX + RW - 16 - 36, cy, "", v)
+	return toggle(ui, u32(id), RX + RW - 16 - 36, cy, v)
 }
 
 @(private)
@@ -507,14 +506,10 @@ meter_advance :: proc(p: ^Panel, s: dsp.Chain_Stats, dt: f32) {
 // Fixed-point text without strconv's forced '+' sign.
 num_text :: proc(buf: []u8, v: f32, decimals: int) -> string {
 	k := math.pow(f32(10), f32(decimals))
-	r := drop_negative_zero(math.round(v * k) / k)
+	r := math.round(v * k) / k
+	if r == 0 do r = 0 // no "-0"
 	s := strconv.write_float(buf, f64(r), 'f', decimals, 32)
 	return len(s) > 0 && s[0] == '+' ? s[1:] : s
-}
-
-@(private)
-drop_negative_zero :: #force_inline proc "contextless" (v: f32) -> f32 {
-	return v == 0 ? 0 : v
 }
 
 @(private)

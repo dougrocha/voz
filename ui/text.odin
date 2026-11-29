@@ -1,21 +1,65 @@
 package ui
 
 import "core:math"
+import stbtt "vendor:stb/truetype"
 
 // Glyph cache: one fixed 8-bit atlas + open-addressed table. Glyphs are rasterized on first
-// use by the platform backend (GDI on Windows, stb_truetype elsewhere) and shelf-packed.
-// When the atlas or table fills up, the whole cache resets (rare: a DPI change does it too).
+// use by stb_truetype and shelf-packed. When the atlas or table fills up, the whole cache
+// resets (rare: a DPI change does it too).
 
 ATLAS       :: 512
 GLYPH_SLOTS :: 2048 // power of two
 SCRATCH     :: 128  // max glyph bitmap side
+
+// Mona Sans, compiled in. OFL; see fonts/OFL.txt.
+@(private, rodata) FONT_REGULAR  := #load("fonts/MonaSans-Regular.ttf")
+@(private, rodata) FONT_SEMIBOLD := #load("fonts/MonaSans-SemiBold.ttf")
 
 Font :: struct {
 	id:      u8,  // 1..255, part of the cache key
 	px:      f32, // em size in pixels
 	ascent:  f32, // baseline offset from the top of the line box
 	descent: f32,
-	impl:    Font_Impl,
+	info:    stbtt.fontinfo,
+	scale:   f32,
+}
+
+// Sets up every font for DPI scale s. Call again on a DPI change, then reset the glyph cache.
+fonts_init :: proc(f: ^Fonts, s: f32) {
+	font_init(&f.body,         1, FONT_REGULAR,  14 * s)
+	font_init(&f.strong,       2, FONT_SEMIBOLD, 14 * s)
+	font_init(&f.caption,      3, FONT_REGULAR,  12 * s)
+	font_init(&f.small,        4, FONT_REGULAR,  10.5 * s)
+	font_init(&f.small_strong, 5, FONT_SEMIBOLD, 10.5 * s)
+	font_init(&f.title,        6, FONT_SEMIBOLD, 15 * s)
+}
+
+@(private)
+font_init :: proc(f: ^Font, id: u8, data: []u8, px: f32) {
+	f.id, f.px = id, px
+	if !stbtt.InitFont(&f.info, raw_data(data), stbtt.GetFontOffsetForIndex(raw_data(data), 0)) do return
+	f.scale = stbtt.ScaleForMappingEmToPixels(&f.info, px)
+	asc, desc, gap: i32
+	stbtt.GetFontVMetrics(&f.info, &asc, &desc, &gap)
+	f.ascent  = f32(asc) * f.scale
+	f.descent = -f32(desc) * f.scale
+}
+
+// Rasterizes cp into out (stride bytes a row). ok is false when the font has no such glyph.
+@(private)
+font_raster :: proc(f: ^Font, cp: rune, out: []u8, stride: i32) -> (r: Raster, ok: bool) {
+	g := stbtt.FindGlyphIndex(&f.info, cp)
+	if g == 0 && cp != ' ' do return {}, false
+	adv, lsb: i32
+	stbtt.GetGlyphHMetrics(&f.info, g, &adv, &lsb)
+	r.adv = f32(adv) * f.scale
+	x0, y0, x1, y1: i32
+	stbtt.GetGlyphBitmapBox(&f.info, g, f.scale, f.scale, &x0, &y0, &x1, &y1)
+	w, h := x1 - x0, y1 - y0
+	if w <= 0 || h <= 0 || w > stride || h > stride do return r, true
+	stbtt.MakeGlyphBitmap(&f.info, raw_data(out), w, h, stride, f.scale, f.scale, g)
+	r.w, r.h, r.ox, r.oy = w, h, x0, y0
+	return r, true
 }
 
 Glyph :: struct {
@@ -35,7 +79,7 @@ Glyph_Cache :: struct {
 	shelf_h: i32,
 }
 
-// What a backend produces into a caller-provided scratch bitmap.
+// A glyph rasterized into a caller-provided scratch bitmap.
 Raster :: struct {
 	w, h:   i32,
 	ox, oy: i32,

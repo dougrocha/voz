@@ -101,16 +101,12 @@ fill_rrect :: proc "contextless" (c: ^Canvas, r: Rect, radius: f32, col: Color) 
 			sx0 = clamp(i32(math.ceil(r.x + inset)), x0, x1)
 			sx1 = clamp(i32(math.floor(r.x + r.w - inset)), sx0, x1)
 		}
-		for x in x0 ..< sx0 {
-			d := sd_rbox(f32(x) + 0.5 - cx, py, hx, hy, rad)
-			if d < 0.5 do blend(&row[x], col, clamp(0.5 - d, 0, 1))
-		}
 		if opaque {
 			for x in sx0 ..< sx1 do row[x] = u32(col)
 		} else {
 			for x in sx0 ..< sx1 do blend(&row[x], col, 1)
 		}
-		for x in sx1 ..< x1 {
+		for edge in ([2][2]i32{{x0, sx0}, {sx1, x1}}) do for x in edge[0] ..< edge[1] {
 			d := sd_rbox(f32(x) + 0.5 - cx, py, hx, hy, rad)
 			if d < 0.5 do blend(&row[x], col, clamp(0.5 - d, 0, 1))
 		}
@@ -134,12 +130,7 @@ stroke_rrect :: proc "contextless" (c: ^Canvas, r: Rect, radius, width: f32, col
 			skip0 = clamp(i32(math.floor(r.x)) + edge, x0, x1)
 			skip1 = clamp(i32(math.ceil(r.x + r.w)) - edge, skip0, x1)
 		}
-		for x in x0 ..< skip0 {
-			d := sd_rbox(f32(x) + 0.5 - cx, py, hx, hy, rad)
-			cov := clamp(0.5 - d, 0, 1) - clamp(0.5 - d - width, 0, 1)
-			if cov > 0 do blend(&row[x], col, cov)
-		}
-		for x in skip1 ..< x1 {
+		for side in ([2][2]i32{{x0, skip0}, {skip1, x1}}) do for x in side[0] ..< side[1] {
 			d := sd_rbox(f32(x) + 0.5 - cx, py, hx, hy, rad)
 			cov := clamp(0.5 - d, 0, 1) - clamp(0.5 - d - width, 0, 1)
 			if cov > 0 do blend(&row[x], col, cov)
@@ -193,11 +184,6 @@ stroke_line :: proc "contextless" (c: ^Canvas, ax, ay, bx, by, width: f32, col: 
 chevron_down :: proc "contextless" (c: ^Canvas, cx, cy, size, width: f32, col: Color) {
 	stroke_line(c, cx - size, cy - size * 0.5, cx, cy + size * 0.5, width, col)
 	stroke_line(c, cx, cy + size * 0.5, cx + size, cy - size * 0.5, width, col)
-}
-
-chevron_right :: proc "contextless" (c: ^Canvas, cx, cy, size, width: f32, col: Color) {
-	stroke_line(c, cx - size * 0.5, cy - size, cx + size * 0.5, cy, width, col)
-	stroke_line(c, cx + size * 0.5, cy, cx - size * 0.5, cy + size, width, col)
 }
 
 chevron_left :: proc "contextless" (c: ^Canvas, cx, cy, size, width: f32, col: Color) {
