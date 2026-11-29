@@ -17,7 +17,6 @@ SCRATCH     :: 128  // max glyph bitmap side
 
 Font :: struct {
 	id:      u8,  // 1..255, part of the cache key
-	px:      f32, // em size in pixels
 	ascent:  f32, // baseline offset from the top of the line box
 	descent: f32,
 	info:    stbtt.fontinfo,
@@ -36,7 +35,7 @@ fonts_init :: proc(f: ^Fonts, s: f32) {
 
 @(private)
 font_init :: proc(f: ^Font, id: u8, data: []u8, px: f32) {
-	f.id, f.px = id, px
+	f.id = id
 	if !stbtt.InitFont(&f.info, raw_data(data), stbtt.GetFontOffsetForIndex(raw_data(data), 0)) do return
 	f.scale = stbtt.ScaleForMappingEmToPixels(&f.info, px)
 	asc, desc, gap: i32

@@ -340,8 +340,11 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 		return 0
 
 	case win.WM_HOTKEY:
-		action := int(wp) - 1
-		if action >= 0 && action < len(config.Hotkey_Action) do hotkey_action(app, config.Hotkey_Action(action))
+		switch config.Hotkey_Action(wp - 1) { // registered as action + 1
+		case .Toggle_Bypass: set_bypass(app, !app.cfg.params.bypass)
+		case .Toggle_Mute:   set_mute(app, !app.muted)
+		case .Push_To_Talk:  ptt_press(app)
+		}
 		return 0
 
 	case win.WM_SETTINGCHANGE:
@@ -856,17 +859,6 @@ set_bypass :: proc(app: ^App, on: bool) {
 	app.cfg.params.bypass = on
 	params_changed(app)
 	render(app, false)
-}
-
-// Hotkeys: bindings come from config (none by default); see hotkey_windows.odin.
-
-@(private)
-hotkey_action :: proc(app: ^App, action: config.Hotkey_Action) {
-	switch action {
-	case .Toggle_Bypass: set_bypass(app, !app.cfg.params.bypass)
-	case .Toggle_Mute:   set_mute(app, !app.muted)
-	case .Push_To_Talk:  ptt_press(app)
-	}
 }
 
 @(private)
