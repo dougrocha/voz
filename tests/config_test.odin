@@ -1,5 +1,6 @@
 package tests
 
+import "core:strings"
 import "core:testing"
 
 import "../config"
@@ -66,4 +67,86 @@ autostart_is_opt_in_and_off_outside_ship_builds :: proc(t: ^testing.T) {
 	testing.expect(t, !c.start_with_windows, "an ini without the key leaves it off")
 
 	testing.expect(t, !config.AUTOSTART_ALLOWED, "test builds must never touch the Run key; only -define:VOZ_SHIP=true release builds may")
+}
+
+@(test)
+config_reads_toml :: proc(t: ^testing.T) {
+	c := config.config_default()
+	text := `
+bypass = false   # trailing comment
+gate.on = false
+
+[highpass]
+hz = 120
+
+[[eq]]
+kind = "low_shelf"
+hz = 0x64
+[[eq]]
+kind = 'off'
+
+[mystery]
+hz = 999
+
+[devices]
+capture = "Mic \"Pro\" \u00e9 #1"   # quotes, escape and '#' inside the string
+playback = 'C:\literal'
+
+[app]
+close_quits = false
+`
+	config.config_parse(text, &c)
+	testing.expect(t, !c.params.gate_on, "dotted root key")
+	testing.expect(t, c.params.highpass_hz == 120)
+	testing.expect(t, c.params.eq[0].kind == .Low_Shelf)
+	testing.expect(t, c.params.eq[0].freq_hz == 100, "hex number")
+	testing.expect(t, c.params.eq[1].kind == .Off, "second [[eq]] is band 2")
+	testing.expect(t, c.params.eq[2] == dsp.params_default().eq[2], "bands not in the file keep defaults")
+	testing.expect_value(t, config.name_string(&c.devices.capture), "Mic \"Pro\" é #1")
+	testing.expect_value(t, config.name_string(&c.devices.playback), `C:\literal`)
+	testing.expect(t, !c.close_quits)
+}
+
+// An existing voz.ini (flat keys, + signs, bare device names) loads the same as before.
+@(test)
+config_migrates_voz_ini :: proc(t: ^testing.T) {
+	c := config.config_default()
+	text := `# voz settings
+bypass = false
+input_gain_db = -1.5
+highpass_hz = +80
+gate_release_ms = +130
+eq1_kind = peaking
+eq1_hz = +515
+eq1_db = +9
+eq2_kind = high_shelf
+playback_device = AORUS FO27Q2 (NVIDIA High Definition Audio)
+capture_device = Mic #2
+hotkey_toggle_bypass_vk = 66
+close_quits = true
+`
+	config.config_parse(text, &c)
+	testing.expect(t, c.params.input_gain_db == -1.5)
+	testing.expect(t, c.params.gate_release_ms == 130)
+	testing.expect(t, c.params.eq[1].freq_hz == 515 && c.params.eq[1].gain_db == 9)
+	testing.expect(t, c.params.eq[2].kind == .High_Shelf)
+	testing.expect_value(t, config.name_string(&c.devices.playback), "AORUS FO27Q2 (NVIDIA High Definition Audio)")
+	testing.expect_value(t, config.name_string(&c.devices.capture), "Mic #2")
+	testing.expect(t, c.hotkeys[.Toggle_Bypass].vk == 66)
+}
+
+@(test)
+config_writes_toml :: proc(t: ^testing.T) {
+	c := config.config_default()
+	c.params.output_gain_db = -c.params.output_gain_db // default 0, so -0 at runtime
+	config.name_set(&c.devices.capture, "a\"b\\c\x01")
+	buf: [config.MAX_FILE]u8
+	n := config.config_format(&c, buf[:])
+	testing.expect(t, n > 0)
+	out := string(buf[:n])
+	testing.expect(t, strings.contains(out, "\n[gate]\n"))
+	testing.expect(t, strings.count(out, "\n[[eq]]\n") == 4)
+	testing.expect(t, strings.contains(out, "\nhz = 80 "), "numbers without a + sign")
+	testing.expect(t, strings.contains(out, `capture = "a\"b\\c\u0001"`), "strings escaped")
+	testing.expect(t, !strings.contains(out, "= +") && !strings.contains(out, "= -0 "), "no + signs or -0")
 }

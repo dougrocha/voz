@@ -10,7 +10,7 @@ Path :: [PATH_MAX]u16
 
 @(private) KF_FLAG_DEFAULT :: 0
 
-// %APPDATA%\voz\voz.ini. Creates the directory. Returns false if the path doesn't fit.
+// %APPDATA%\voz\voz.toml. Creates the directory. Returns false if the path doesn't fit.
 config_path :: proc(out: ^Path) -> bool {
 	appdata: win.LPWSTR
 	rfid := win.FOLDERID_RoamingAppData
@@ -32,13 +32,29 @@ config_path :: proc(out: ^Path) -> bool {
 	if !ok do return false
 	out[n] = 0
 	win.CreateDirectoryW(win.wstring(&out[0]), nil) // fails harmlessly if it exists
-	ok &= put(out, &n, win.L("\\voz.ini")[:8])
+	ok &= put(out, &n, win.L("\\voz.toml")[:9])
 	out[n] = 0
 	return ok
 }
 
-// Applies the file onto out (which should hold defaults). False if missing or unreadable.
+// Applies voz.toml onto out (which should hold defaults). If there is none yet, migrates voz.ini
+// from the same folder: reads it and writes voz.toml, leaving voz.ini as it was. False if neither
+// can be read.
 config_load :: proc(path: ^Path, out: ^Config) -> bool {
+	if read_into(path, out) do return true
+	old := path^
+	l := 0
+	for old[l] != 0 do l += 1
+	if l < 5 do return false
+	copy(old[l - 4:], win.L("ini")[:3]) // ".toml" -> ".ini"
+	old[l - 1] = 0
+	if !read_into(&old, out) do return false
+	config_save(path, out)
+	return true
+}
+
+@(private)
+read_into :: proc(path: ^Path, out: ^Config) -> bool {
 	h := win.CreateFileW(win.wstring(&path[0]), win.GENERIC_READ, win.FILE_SHARE_READ, nil,
 		win.OPEN_EXISTING, win.FILE_ATTRIBUTE_NORMAL, nil)
 	if h == win.INVALID_HANDLE_VALUE do return false
@@ -51,7 +67,7 @@ config_load :: proc(path: ^Path, out: ^Config) -> bool {
 	return true
 }
 
-// Writes voz.ini.tmp then renames over voz.ini, so a crash never leaves a torn file.
+// Writes voz.toml.tmp then renames over voz.toml, so a crash never leaves a torn file.
 config_save :: proc(path: ^Path, c: ^Config) -> bool {
 	buf: [MAX_FILE]u8
 	n := config_format(c, buf[:])

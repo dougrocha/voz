@@ -12,7 +12,7 @@ PATH_MAX :: 1024
 
 Path :: [PATH_MAX]u8
 
-// <config dir>/voz/voz.ini, where the config dir is the OS's own place for settings:
+// <config dir>/voz/voz.toml, where the config dir is the OS's own place for settings:
 //   Linux: $XDG_CONFIG_HOME, else ~/.config        macOS: ~/Library/Application Support
 // Creates the directory. Returns false if it can't be resolved or the path doesn't fit.
 // Call at startup: os.user_config_dir allocates (from the temp allocator here).
@@ -33,13 +33,29 @@ config_path :: proc(out: ^Path) -> bool {
 	if !ok do return false
 	out[n] = 0
 	posix.mkdir(cstring(&out[0]), {.IRUSR, .IWUSR, .IXUSR, .IRGRP, .IXGRP, .IROTH, .IXOTH}) // fails harmlessly if it exists
-	ok &= put(out, &n, "/voz.ini")
+	ok &= put(out, &n, "/voz.toml")
 	out[n] = 0
 	return ok
 }
 
-// Applies the file onto out (which should hold defaults). False if missing or unreadable.
+// Applies voz.toml onto out (which should hold defaults). If there is none yet, migrates voz.ini
+// from the same folder: reads it and writes voz.toml, leaving voz.ini as it was. False if neither
+// can be read.
 config_load :: proc(path: ^Path, out: ^Config) -> bool {
+	if read_into(path, out) do return true
+	old := path^
+	l := 0
+	for old[l] != 0 do l += 1
+	if l < 5 do return false
+	copy(old[l - 4:], "ini") // ".toml" -> ".ini"
+	old[l - 1] = 0
+	if !read_into(&old, out) do return false
+	config_save(path, out)
+	return true
+}
+
+@(private)
+read_into :: proc(path: ^Path, out: ^Config) -> bool {
 	fd := posix.open(cstring(&path[0]), {})
 	if fd < 0 do return false
 	defer posix.close(fd)
@@ -51,7 +67,7 @@ config_load :: proc(path: ^Path, out: ^Config) -> bool {
 	return true
 }
 
-// Writes voz.ini.tmp then renames over voz.ini, so a crash never leaves a torn file.
+// Writes voz.toml.tmp then renames over voz.toml, so a crash never leaves a torn file.
 config_save :: proc(path: ^Path, c: ^Config) -> bool {
 	buf: [MAX_FILE]u8
 	n := config_format(c, buf[:])

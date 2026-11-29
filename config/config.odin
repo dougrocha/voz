@@ -2,10 +2,14 @@ package config
 
 import "core:strconv"
 import "core:strings"
+import "core:unicode/utf8"
 
 import "../dsp"
 
-// Plain `key = value` text. Unknown keys are ignored, missing keys keep their defaults.
+// voz.toml: the subset of TOML that voz writes. Root keys, [tables], [[eq]] array tables,
+// `# comments`, booleans, numbers (incl. 0x), "basic" and 'literal' strings, and dotted keys
+// at the root (`gate.on = true`). Unknown keys are ignored, missing keys keep their defaults.
+// Also reads the old flat voz.ini keys (`eq0_hz = +145`), so an existing voz.ini migrates.
 // Everything is table driven over byte offsets into Config, so adding a field is one line.
 // No heap: parsing reads a caller-provided buffer, formatting writes into one.
 
@@ -61,68 +65,87 @@ config_default :: proc "contextless" () -> Config {
 
 @(private) Kind :: enum u8 { Bool, F32, U16, EQ_Kind, Name }
 
+// Each section is a TOML table, in file order. Eq is an array of tables: one [[eq]] per band.
+@(private) Sec :: enum u8 { Root, Highpass, Noise, Gate, Eq, Compressor, Devices, Hotkeys, App }
+
+@(private) Sec_Info :: struct {
+	name:   string,
+	note:   string,
+	count:  int,     // > 1: array of tables, entry i at offset + i * stride
+	stride: uintptr,
+}
+
+@(private) EQ_BANDS :: len(dsp.Params{}.eq)
+
+@(private, rodata)
+SECS := [Sec]Sec_Info{
+	.Root       = {"",           "",                                                          1, 0},
+	.Highpass   = {"highpass",   "cuts rumble below hz: desk bumps, hum, plosives",           1, 0},
+	.Noise      = {"noise",      "RNNoise suppression of fans, keyboards, room noise",        1, 0},
+	.Gate       = {"gate",       "mutes the mic between words",                               1, 0},
+	.Eq         = {"eq",         "EQ bands in order; kind = off | peaking | low_shelf | high_shelf", EQ_BANDS, size_of(dsp.EQ_Band)},
+	.Compressor = {"compressor", "evens out loud and quiet speech",                           1, 0},
+	.Devices    = {"devices",    "matched by name; \"\" = system default (playback: VB-Cable)", 1, 0},
+	.Hotkeys    = {"hotkeys",    "Win32 MOD_* flags and virtual key; vk = 0 is unbound",      1, 0},
+	.App        = {"app",        "",                                                          1, 0},
+}
+
 @(private) Key :: struct {
+	sec:    Sec,
 	name:   string,
 	kind:   Kind,
 	offset: uintptr,
+	note:   string,
+	legacy: string, // voz.ini name; for Eq, the suffix after "eqN_"
 }
 
-@(private) P   :: offset_of(Config, params)
-@(private) EQ  :: P + offset_of(dsp.Params, eq)
-@(private) EQS :: size_of(dsp.EQ_Band)
-@(private) HK  :: offset_of(Config, hotkeys)
+@(private) P  :: offset_of(Config, params)
+@(private) EB :: P + offset_of(dsp.Params, eq)
+@(private) HK :: offset_of(Config, hotkeys) + uintptr(Hotkey_Action.Toggle_Bypass) * size_of(Hotkey)
+@(private) DV :: offset_of(Config, devices)
 
 @(private, rodata)
 KEYS := [?]Key{
-	{"bypass",          .Bool, P + offset_of(dsp.Params, bypass)},
-	{"input_gain_db",   .F32,  P + offset_of(dsp.Params, input_gain_db)},
-	{"highpass_on",     .Bool, P + offset_of(dsp.Params, highpass_on)},
-	{"highpass_hz",     .F32,  P + offset_of(dsp.Params, highpass_hz)},
-	{"ns_on",           .Bool, P + offset_of(dsp.Params, ns_on)},
-	{"ns_strength",     .F32,  P + offset_of(dsp.Params, ns_strength)},
-	{"gate_on",         .Bool, P + offset_of(dsp.Params, gate_on)},
-	{"gate_voice",      .Bool, P + offset_of(dsp.Params, gate_voice)},
-	{"gate_voice_thresh", .F32, P + offset_of(dsp.Params, gate_voice_thresh)},
-	{"gate_thresh_db",  .F32,  P + offset_of(dsp.Params, gate_thresh_db)},
-	{"gate_floor_db",   .F32,  P + offset_of(dsp.Params, gate_floor_db)},
-	{"gate_attack_ms",  .F32,  P + offset_of(dsp.Params, gate_attack_ms)},
-	{"gate_hold_ms",    .F32,  P + offset_of(dsp.Params, gate_hold_ms)},
-	{"gate_release_ms", .F32,  P + offset_of(dsp.Params, gate_release_ms)},
+	{.Root, "bypass",         .Bool, P + offset_of(dsp.Params, bypass),         "true: pass the mic through untouched", "bypass"},
+	{.Root, "input_gain_db",  .F32,  P + offset_of(dsp.Params, input_gain_db),  "-24 .. 24", "input_gain_db"},
+	{.Root, "output_gain_db", .F32,  P + offset_of(dsp.Params, output_gain_db), "-24 .. 24", "output_gain_db"},
 
-	{"eq0_kind", .EQ_Kind, EQ + 0 * EQS + offset_of(dsp.EQ_Band, kind)},
-	{"eq0_hz",   .F32,     EQ + 0 * EQS + offset_of(dsp.EQ_Band, freq_hz)},
-	{"eq0_q",    .F32,     EQ + 0 * EQS + offset_of(dsp.EQ_Band, q)},
-	{"eq0_db",   .F32,     EQ + 0 * EQS + offset_of(dsp.EQ_Band, gain_db)},
-	{"eq1_kind", .EQ_Kind, EQ + 1 * EQS + offset_of(dsp.EQ_Band, kind)},
-	{"eq1_hz",   .F32,     EQ + 1 * EQS + offset_of(dsp.EQ_Band, freq_hz)},
-	{"eq1_q",    .F32,     EQ + 1 * EQS + offset_of(dsp.EQ_Band, q)},
-	{"eq1_db",   .F32,     EQ + 1 * EQS + offset_of(dsp.EQ_Band, gain_db)},
-	{"eq2_kind", .EQ_Kind, EQ + 2 * EQS + offset_of(dsp.EQ_Band, kind)},
-	{"eq2_hz",   .F32,     EQ + 2 * EQS + offset_of(dsp.EQ_Band, freq_hz)},
-	{"eq2_q",    .F32,     EQ + 2 * EQS + offset_of(dsp.EQ_Band, q)},
-	{"eq2_db",   .F32,     EQ + 2 * EQS + offset_of(dsp.EQ_Band, gain_db)},
-	{"eq3_kind", .EQ_Kind, EQ + 3 * EQS + offset_of(dsp.EQ_Band, kind)},
-	{"eq3_hz",   .F32,     EQ + 3 * EQS + offset_of(dsp.EQ_Band, freq_hz)},
-	{"eq3_q",    .F32,     EQ + 3 * EQS + offset_of(dsp.EQ_Band, q)},
-	{"eq3_db",   .F32,     EQ + 3 * EQS + offset_of(dsp.EQ_Band, gain_db)},
+	{.Highpass, "on", .Bool, P + offset_of(dsp.Params, highpass_on), "", "highpass_on"},
+	{.Highpass, "hz", .F32,  P + offset_of(dsp.Params, highpass_hz), "20 .. 400", "highpass_hz"},
 
-	{"comp_on",         .Bool, P + offset_of(dsp.Params, comp_on)},
-	{"comp_thresh_db",  .F32,  P + offset_of(dsp.Params, comp_thresh_db)},
-	{"comp_ratio",      .F32,  P + offset_of(dsp.Params, comp_ratio)},
-	{"comp_attack_ms",  .F32,  P + offset_of(dsp.Params, comp_attack_ms)},
-	{"comp_release_ms", .F32,  P + offset_of(dsp.Params, comp_release_ms)},
-	{"comp_makeup_db",  .F32,  P + offset_of(dsp.Params, comp_makeup_db)},
-	{"output_gain_db",  .F32,  P + offset_of(dsp.Params, output_gain_db)},
+	{.Noise, "on",       .Bool, P + offset_of(dsp.Params, ns_on),       "", "ns_on"},
+	{.Noise, "strength", .F32,  P + offset_of(dsp.Params, ns_strength), "0 .. 1", "ns_strength"},
 
-	{"capture_device",  .Name, offset_of(Config, devices) + offset_of(Device_Choice, capture)},
-	{"playback_device", .Name, offset_of(Config, devices) + offset_of(Device_Choice, playback)},
+	{.Gate, "on",              .Bool, P + offset_of(dsp.Params, gate_on),           "", "gate_on"},
+	{.Gate, "threshold_db",    .F32,  P + offset_of(dsp.Params, gate_thresh_db),    "-90 .. 0; opens above this level", "gate_thresh_db"},
+	{.Gate, "floor_db",        .F32,  P + offset_of(dsp.Params, gate_floor_db),     "-90 .. 0; level while closed", "gate_floor_db"},
+	{.Gate, "attack_ms",       .F32,  P + offset_of(dsp.Params, gate_attack_ms),    "0 .. 100", "gate_attack_ms"},
+	{.Gate, "hold_ms",         .F32,  P + offset_of(dsp.Params, gate_hold_ms),      "0 .. 1000", "gate_hold_ms"},
+	{.Gate, "release_ms",      .F32,  P + offset_of(dsp.Params, gate_release_ms),   "0 .. 2000", "gate_release_ms"},
+	{.Gate, "voice",           .Bool, P + offset_of(dsp.Params, gate_voice),        "open on detected speech, not level", "gate_voice"},
+	{.Gate, "voice_threshold", .F32,  P + offset_of(dsp.Params, gate_voice_thresh), "0.05 .. 0.95", "gate_voice_thresh"},
 
-	{"hotkey_toggle_bypass_mods", .U16, HK + uintptr(Hotkey_Action.Toggle_Bypass) * size_of(Hotkey) + offset_of(Hotkey, mods)},
-	{"hotkey_toggle_bypass_vk",   .U16, HK + uintptr(Hotkey_Action.Toggle_Bypass) * size_of(Hotkey) + offset_of(Hotkey, vk)},
+	{.Eq, "kind",    .EQ_Kind, EB + offset_of(dsp.EQ_Band, kind),    "", "kind"},
+	{.Eq, "hz",      .F32,     EB + offset_of(dsp.EQ_Band, freq_hz), "20 .. 21600", "hz"},
+	{.Eq, "q",       .F32,     EB + offset_of(dsp.EQ_Band, q),       "0.1 .. 10; higher is narrower", "q"},
+	{.Eq, "gain_db", .F32,     EB + offset_of(dsp.EQ_Band, gain_db), "-24 .. 24", "db"},
 
-	{"start_minimized", .Bool, offset_of(Config, start_minimized)},
-	{"close_quits",     .Bool, offset_of(Config, close_quits)},
-	{"start_with_windows", .Bool, offset_of(Config, start_with_windows)},
+	{.Compressor, "on",           .Bool, P + offset_of(dsp.Params, comp_on),         "", "comp_on"},
+	{.Compressor, "threshold_db", .F32,  P + offset_of(dsp.Params, comp_thresh_db),  "-60 .. 0", "comp_thresh_db"},
+	{.Compressor, "ratio",        .F32,  P + offset_of(dsp.Params, comp_ratio),      "1 .. 20", "comp_ratio"},
+	{.Compressor, "attack_ms",    .F32,  P + offset_of(dsp.Params, comp_attack_ms),  "0 .. 200", "comp_attack_ms"},
+	{.Compressor, "release_ms",   .F32,  P + offset_of(dsp.Params, comp_release_ms), "0 .. 2000", "comp_release_ms"},
+	{.Compressor, "makeup_db",    .F32,  P + offset_of(dsp.Params, comp_makeup_db),  "0 .. 24", "comp_makeup_db"},
+
+	{.Devices, "capture",  .Name, DV + offset_of(Device_Choice, capture),  "", "capture_device"},
+	{.Devices, "playback", .Name, DV + offset_of(Device_Choice, playback), "", "playback_device"},
+
+	{.Hotkeys, "toggle_bypass_mods", .U16, HK + offset_of(Hotkey, mods), "", "hotkey_toggle_bypass_mods"},
+	{.Hotkeys, "toggle_bypass_vk",   .U16, HK + offset_of(Hotkey, vk),   "", "hotkey_toggle_bypass_vk"},
+
+	{.App, "start_minimized",    .Bool, offset_of(Config, start_minimized),    "start hidden in the tray", "start_minimized"},
+	{.App, "close_quits",        .Bool, offset_of(Config, close_quits),        "false: closing keeps voz in the tray", "close_quits"},
+	{.App, "start_with_windows", .Bool, offset_of(Config, start_with_windows), "opt-in; release builds only", "start_with_windows"},
 }
 
 @(private, rodata)
@@ -134,12 +157,14 @@ EQ_KIND_NAMES := [dsp.EQ_Kind]string{
 }
 
 // ---------------------------------------------------------------------------
-// Parse / format
+// Parse
 // ---------------------------------------------------------------------------
 
-// Applies every recognized `key = value` line in text onto c. Bad values are skipped.
+// Applies every recognized key in text onto c. Bad values and lines are skipped.
 config_parse :: proc(text: string, c: ^Config) {
-	base := uintptr(c)
+	sec := Sec.Root
+	known := true // false inside a table voz doesn't know: its keys are skipped
+	idx := 0      // entry of the current array table
 	rest := text
 	for len(rest) > 0 {
 		line: string
@@ -150,60 +175,225 @@ config_parse :: proc(text: string, c: ^Config) {
 		}
 		line = strings.trim_space(line)
 		if len(line) == 0 || line[0] == '#' || line[0] == ';' do continue
+
+		if line[0] == '[' {
+			array := len(line) > 1 && line[1] == '['
+			close := strings.index_byte(line, ']')
+			if close < 0 do continue
+			s, ok := sec_find(strings.trim_space(line[array ? 2 : 1:close]))
+			if array && ok && known && s == sec {
+				idx += 1
+			} else {
+				sec, known, idx = s, ok, 0
+			}
+			continue
+		}
+
 		eq := strings.index_byte(line, '=')
 		if eq < 0 do continue
 		k := strings.trim_space(line[:eq])
 		v := strings.trim_space(line[eq + 1:])
 
-		for &key in KEYS {
-			if key.name != k do continue
-			ptr := rawptr(base + key.offset)
-			switch key.kind {
-			case .Bool:
-				if b, ok := strconv.parse_bool(v); ok do (^bool)(ptr)^ = b
-			case .F32:
-				if f, ok := strconv.parse_f32(v); ok do (^f32)(ptr)^ = f
-			case .U16:
-				if i, ok := strconv.parse_int(v); ok && i >= 0 && i <= 0xFFFF do (^u16)(ptr)^ = u16(i)
-			case .EQ_Kind:
-				for name, kind in EQ_KIND_NAMES do if name == v do (^dsp.EQ_Kind)(ptr)^ = kind
-			case .Name:
-				name_set((^Name)(ptr), v)
-			}
-			break
+		key_sec, key_known := sec, known
+		if dot := strings.last_index_byte(k, '.'); dot >= 0 && sec == .Root {
+			key_sec, key_known = sec_find(strings.trim_space(k[:dot]))
+			k = strings.trim_space(k[dot + 1:])
+		}
+		if !key_known do continue
+
+		if key, ok := key_find(key_sec, k); ok {
+			apply(c, key, idx if key_sec == sec else 0, v, false)
+		} else if key_sec == .Root {
+			if lkey, i, lok := legacy_find(k); lok do apply(c, lkey, i, v, true)
 		}
 	}
 	config_sanitize(c)
 }
 
+@(private)
+sec_find :: proc(name: string) -> (Sec, bool) {
+	for info, s in SECS do if s != .Root && info.name == name do return s, true
+	return .Root, false
+}
+
+@(private)
+key_find :: proc(sec: Sec, name: string) -> (^Key, bool) {
+	for &key in KEYS do if key.sec == sec && key.name == name do return &key, true
+	return nil, false
+}
+
+// voz.ini names: flat, with the eq bands as eq0_hz .. eq3_db.
+@(private)
+legacy_find :: proc(name: string) -> (key: ^Key, idx: int, ok: bool) {
+	if len(name) > 4 && name[:2] == "eq" && name[3] == '_' && name[2] >= '0' && name[2] <= '9' {
+		idx = int(name[2] - '0')
+		for &k in KEYS do if k.sec == .Eq && k.legacy == name[4:] do return &k, idx, true
+		return
+	}
+	for &k in KEYS do if k.sec != .Eq && k.legacy == name do return &k, 0, true
+	return
+}
+
+@(private)
+apply :: proc(c: ^Config, key: ^Key, idx: int, raw: string, legacy: bool) {
+	info := SECS[key.sec]
+	if idx < 0 || idx >= info.count do return
+	ptr := rawptr(uintptr(c) + key.offset + uintptr(idx) * info.stride)
+
+	str_buf: [NAME_MAX]u8
+	v, quoted := unquote(raw, str_buf[:])
+	if !quoted {
+		if legacy && key.kind == .Name {
+			v = raw // voz.ini device names were bare, and may contain '#'
+		} else if hash := strings.index_byte(v, '#'); hash >= 0 {
+			v = strings.trim_space(v[:hash])
+		}
+	}
+
+	switch key.kind {
+	case .Bool:
+		if v == "true" do (^bool)(ptr)^ = true
+		if v == "false" do (^bool)(ptr)^ = false
+	case .F32:
+		if f, ok := strconv.parse_f32(v); ok {
+			(^f32)(ptr)^ = f
+		} else if i, iok := strconv.parse_int(v); iok {
+			(^f32)(ptr)^ = f32(i) // 0x / 0o / 0b integers
+		}
+	case .U16:
+		if i, ok := strconv.parse_int(v); ok && i >= 0 && i <= 0xFFFF do (^u16)(ptr)^ = u16(i)
+	case .EQ_Kind:
+		for name, kind in EQ_KIND_NAMES do if name == v do (^dsp.EQ_Kind)(ptr)^ = kind
+	case .Name:
+		if quoted || legacy do name_set((^Name)(ptr), v)
+	}
+}
+
+// Decodes the "basic" (with escapes) or 'literal' string that starts s into buf.
+// quoted is false if s doesn't start with a quote or the string isn't terminated.
+@(private)
+unquote :: proc(s: string, buf: []u8) -> (out: string, quoted: bool) {
+	if len(s) == 0 || (s[0] != '"' && s[0] != '\'') do return s, false
+	if s[0] == '\'' {
+		end := strings.index_byte(s[1:], '\'')
+		if end < 0 do return s, false
+		return s[1:1 + end], true
+	}
+	n := 0
+	emit :: proc(buf: []u8, n: ^int, b: []u8) {
+		if n^ + len(b) <= len(buf) { copy(buf[n^:], b); n^ += len(b) }
+	}
+	i := 1
+	for i < len(s) {
+		ch := s[i]
+		if ch == '"' do return string(buf[:n]), true
+		if ch != '\\' || i + 1 >= len(s) {
+			emit(buf, &n, {ch})
+			i += 1
+			continue
+		}
+		e := s[i + 1]
+		i += 2
+		switch e {
+		case 'n': emit(buf, &n, {'\n'})
+		case 't': emit(buf, &n, {'\t'})
+		case 'r': emit(buf, &n, {'\r'})
+		case 'u', 'U':
+			digits := e == 'u' ? 4 : 8
+			if i + digits > len(s) do return s, false
+			r, ok := strconv.parse_u64_of_base(s[i:i + digits], 16)
+			if !ok do return s, false
+			enc, l := utf8.encode_rune(rune(r))
+			emit(buf, &n, enc[:l])
+			i += digits
+		case: emit(buf, &n, {e}) // \" \\ and anything else: the character itself
+		}
+	}
+	return s, false
+}
+
+// ---------------------------------------------------------------------------
+// Format
+// ---------------------------------------------------------------------------
+
+@(private) NOTE_COL :: 28
+
 // Writes the whole config into buf. Returns bytes written, or -1 if buf is too small.
 config_format :: proc(c: ^Config, buf: []u8) -> int {
-	base := uintptr(c)
-	n := 0
-	put :: proc(buf: []u8, n: ^int, s: string) -> bool {
-		if n^ + len(s) > len(buf) do return false
-		copy(buf[n^:], s)
-		n^ += len(s)
-		return true
-	}
-	num: [32]u8
-	ok := put(buf, &n, "# voz settings\n")
-	for &key in KEYS {
-		ptr := rawptr(base + key.offset)
-		v: string
-		switch key.kind {
-		case .Bool:    v = (^bool)(ptr)^ ? "true" : "false"
-		case .F32:     v = strconv.write_float(num[:], f64((^f32)(ptr)^), 'g', -1, 32)
-		case .U16:     v = strconv.write_uint(num[:], u64((^u16)(ptr)^), 10)
-		case .EQ_Kind: v = EQ_KIND_NAMES[(^dsp.EQ_Kind)(ptr)^]
-		case .Name:    v = name_string((^Name)(ptr))
+	w := Writer{buf = buf, ok = true}
+	put(&w, "# voz settings. voz rewrites this file when a setting changes, so comments added here\n")
+	put(&w, "# aren't kept. Values out of range are clamped on load; delete a line to get its default.\n")
+	for info, sec in SECS {
+		for i in 0 ..< info.count {
+			if sec != .Root {
+				put(&w, "\n")
+				if i == 0 && len(info.note) > 0 { put(&w, "# "); put(&w, info.note); put(&w, "\n") }
+				put(&w, info.count > 1 ? "[[" : "[")
+				put(&w, info.name)
+				put(&w, info.count > 1 ? "]]\n" : "]\n")
+			}
+			for &key in KEYS {
+				if key.sec != sec do continue
+				start := w.n
+				put(&w, key.name)
+				put(&w, " = ")
+				value(&w, rawptr(uintptr(c) + key.offset + uintptr(i) * info.stride), key.kind)
+				if len(key.note) > 0 {
+					for w.ok && w.n - start < NOTE_COL do put(&w, " ")
+					put(&w, " # ")
+					put(&w, key.note)
+				}
+				put(&w, "\n")
+			}
 		}
-		ok &= put(buf, &n, key.name)
-		ok &= put(buf, &n, " = ")
-		ok &= put(buf, &n, v)
-		ok &= put(buf, &n, "\n")
 	}
-	return ok ? n : -1
+	return w.ok ? w.n : -1
+}
+
+@(private) Writer :: struct { buf: []u8, n: int, ok: bool }
+
+@(private)
+put :: proc(w: ^Writer, s: string) {
+	if w.n + len(s) > len(w.buf) { w.ok = false; return }
+	copy(w.buf[w.n:], s)
+	w.n += len(s)
+}
+
+@(private)
+value :: proc(w: ^Writer, ptr: rawptr, kind: Kind) {
+	num: [32]u8
+	switch kind {
+	case .Bool:
+		put(w, (^bool)(ptr)^ ? "true" : "false")
+	case .F32:
+		f := (^f32)(ptr)^
+		if f == 0 do f = 0 // no "-0"
+		s := strconv.write_float(num[:], f64(f), 'g', -1, 32)
+		if len(s) > 0 && s[0] == '+' do s = s[1:]
+		put(w, s)
+	case .U16:
+		put(w, strconv.write_uint(num[:], u64((^u16)(ptr)^), 10))
+	case .EQ_Kind:
+		put(w, "\"")
+		put(w, EQ_KIND_NAMES[(^dsp.EQ_Kind)(ptr)^])
+		put(w, "\"")
+	case .Name:
+		hex := "0123456789ABCDEF"
+		put(w, "\"")
+		for b in transmute([]u8)name_string((^Name)(ptr)) {
+			switch {
+			case b == '"':  put(w, "\\\"")
+			case b == '\\': put(w, "\\\\")
+			case b < 0x20 || b == 0x7F:
+				esc := [6]u8{'\\', 'u', '0', '0', hex[b >> 4], hex[b & 15]}
+				put(w, string(esc[:]))
+			case:
+				one := [1]u8{b}
+				put(w, string(one[:]))
+			}
+		}
+		put(w, "\"")
+	}
 }
 
 // Clamp to ranges the DSP is designed for, so a hand-edited file can't produce NaNs.
