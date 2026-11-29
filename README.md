@@ -12,7 +12,8 @@ The window is drawn by voz itself (`ui/`), and it keeps no pixels around while h
 2. Run `voz.exe` (from PowerShell: `.\voz.exe`). It opens the voz window; output auto-selects "CABLE Input".
 3. In your apps, set the input device to **CABLE Output (VB-Audio Virtual Cable)**.
 
-Click the tray icon to show or hide the window. Settings live in `%APPDATA%\voz\voz.ini`.
+Click the tray icon to show or hide the window. Settings live in `voz.ini` in your OS's usual place: `%APPDATA%\voz\` on Windows (Roaming),
+`$XDG_CONFIG_HOME/voz/` or `~/.config/voz/` on Linux, `~/Library/Application Support/voz/` on macOS.
 
 **Start with Windows** is in the tray menu and off until you turn it on. It adds a `voz` entry to
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` that starts voz in the tray (`--tray`); turning it off removes the entry. Only
