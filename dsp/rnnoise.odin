@@ -26,4 +26,7 @@ foreign rnnoise {
 	rnnoise_init          :: proc(st: ^Denoise_State, model: rawptr) -> i32 ---
 	rnnoise_get_frame_size :: proc() -> i32 ---
 	rnnoise_process_frame :: proc(st: ^Denoise_State, out, input: [^]f32) -> f32 ---
+	// Internal to RNNoise: the pitch search's correlation, widened in vendor/rnnoise/src/pitch.c.
+	// Here only so the tests can pin its results.
+	rnn_pitch_xcorr       :: proc(x, y, xcorr: [^]f32, len, max_pitch: i32) ---
 }

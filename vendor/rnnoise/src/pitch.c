@@ -41,6 +41,16 @@
 #include "celt_lpc.h"
 #include "math.h"
 
+#if defined(__AVX2__) && !defined(FIXED_POINT)
+#include <immintrin.h>
+/* sum + x*y the way the compiler builds MAC16_16 in xcorr_kernel. */
+#ifdef VOZ_XCORR_NO_FMA
+#define VOZ_MAC(sum, x, y) _mm256_add_ps((sum), _mm256_mul_ps((x), (y)))
+#else
+#define VOZ_MAC(sum, x, y) _mm256_fmadd_ps((x), (y), (sum))
+#endif
+#endif
+
 static void find_best_pitch(opus_val32 *xcorr, opus_val16 *y, int len,
                             int max_pitch, int *best_pitch
 #ifdef FIXED_POINT
@@ -247,7 +257,39 @@ void rnn_pitch_xcorr(const opus_val16 *_x, const opus_val16 *_y,
 #endif
    celt_assert(max_pitch>0);
    celt_assert((((unsigned char *)_x-(unsigned char *)NULL)&3)==0);
-   for (i=0;i<max_pitch-3;i+=4)
+   i=0;
+#if defined(__AVX2__) && !defined(FIXED_POINT)
+   /* voz: 32 and then 8 lags at a time, one lag per lane. Each lag's sum is still built one
+      sample after another in the order xcorr_kernel uses, so the results are the same bits;
+      only the waiting on each sum's previous add is shared out. */
+   for (;i<max_pitch-31;i+=32)
+   {
+      int j;
+      __m256 s0=_mm256_setzero_ps(), s1=_mm256_setzero_ps();
+      __m256 s2=_mm256_setzero_ps(), s3=_mm256_setzero_ps();
+      for (j=0;j<len;j++)
+      {
+         __m256 xj=_mm256_broadcast_ss(_x+j);
+         s0=VOZ_MAC(s0, xj, _mm256_loadu_ps(_y+i+j));
+         s1=VOZ_MAC(s1, xj, _mm256_loadu_ps(_y+i+j+8));
+         s2=VOZ_MAC(s2, xj, _mm256_loadu_ps(_y+i+j+16));
+         s3=VOZ_MAC(s3, xj, _mm256_loadu_ps(_y+i+j+24));
+      }
+      _mm256_storeu_ps(xcorr+i, s0);
+      _mm256_storeu_ps(xcorr+i+8, s1);
+      _mm256_storeu_ps(xcorr+i+16, s2);
+      _mm256_storeu_ps(xcorr+i+24, s3);
+   }
+   for (;i<max_pitch-7;i+=8)
+   {
+      int j;
+      __m256 s0=_mm256_setzero_ps();
+      for (j=0;j<len;j++)
+         s0=VOZ_MAC(s0, _mm256_broadcast_ss(_x+j), _mm256_loadu_ps(_y+i+j));
+      _mm256_storeu_ps(xcorr+i, s0);
+   }
+#endif
+   for (;i<max_pitch-3;i+=4)
    {
       opus_val32 sum[4]={0,0,0,0};
       xcorr_kernel(_x, _y+i, sum, len);

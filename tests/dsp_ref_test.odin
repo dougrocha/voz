@@ -1,5 +1,6 @@
 package tests
 
+import "base:intrinsics"
 import "core:math"
 import "core:testing"
 
@@ -238,6 +239,33 @@ chain_matches_reference :: proc(t: ^testing.T) {
 @(test)
 chain_matches_reference_denormals :: proc(t: ^testing.T) {
 	for c in REF_CASES[:1] do ref_compare(t, c, {480, 64, 17}, false)
+}
+
+// RNNoise's pitch correlation is computed several lags at a time (vendor/rnnoise/src/pitch.c).
+// Each lag must still be the plain running sum, one fused multiply-add per sample, in order.
+// The last max_pitch % 4 lags go through a different RNNoise routine and are left out.
+@(test)
+pitch_xcorr_matches_reference :: proc(t: ^testing.T) {
+	x: [1024]f32
+	y: [2048]f32
+	got: [512]f32
+	rng := Lcg{17}
+	lens := [?]i32{240, 480, 237, 64, 1000, 3}
+	lags := [?]i32{147, 294, 5, 33, 40, 8, 31, 32, 7, 300, 36}
+	for c in 0 ..< 120 {
+		for &v in x do v = lcg_next(&rng) * (c % 3 == 0 ? 3000 : 0.37)
+		for &v in y do v = lcg_next(&rng) * (c % 5 == 0 ? 20000 : 1.3)
+		n, max_pitch := lens[c % len(lens)], lags[c % len(lags)]
+		dsp.rnn_pitch_xcorr(&x[0], &y[0], &got[0], n, max_pitch)
+		for lag in 0 ..< int(max_pitch) &~ 3 {
+			sum: f32
+			for j in 0 ..< int(n) do sum = intrinsics.fused_mul_add(x[j], y[lag + j], sum)
+			if transmute(u32)sum != transmute(u32)got[lag] {
+				testing.expectf(t, false, "len %d, %d lags, lag %d: got %v, reference %v", n, max_pitch, lag, got[lag], sum)
+				return
+			}
+		}
+	}
 }
 
 same_or_both_nan :: proc(a, b: f32) -> bool {
