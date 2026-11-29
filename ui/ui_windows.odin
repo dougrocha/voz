@@ -688,11 +688,11 @@ reconcile_monitor :: proc(app: ^App) {
 	dev, why := monitor_target(app)
 	if dev != nil && !(audio.monitor_running(e) && config.name_string(&app.open_monitor) == audio.device_name(dev)) {
 		if app.monitor_losses >= MONITOR_LOSS_MAX {
-			dev, why = nil, "Monitor device keeps stopping. Pick it again."
+			dev, why = nil, "Keeps dropping out. Pick it again."
 		} else if audio.monitor_start(e, &dev.id) {
 			config.name_set(&app.open_monitor, audio.device_name(dev))
 		} else {
-			dev, why = nil, "Couldn't open the monitor device."
+			dev, why = nil, "Couldn't open it."
 		}
 	}
 	if dev == nil {
@@ -700,7 +700,7 @@ reconcile_monitor :: proc(app: ^App) {
 		app.open_monitor.len = 0
 		monitor_status(app, len(why) > 0 ? .Warn : .Ok, why)
 	} else {
-		monitor_status(app, .Ok, "Playing on ", audio.device_name(dev))
+		monitor_status(app, .Ok, "On")
 	}
 }
 
@@ -709,15 +709,15 @@ reconcile_monitor :: proc(app: ^App) {
 monitor_target :: proc(app: ^App) -> (dev: ^audio.Device_Info, why: string) {
 	mc := &app.cfg.monitor
 	if !mc.on do return nil, ""
-	if !audio.engine_running(app.engine) do return nil, "Starts once the microphone and output run."
+	if !audio.engine_running(app.engine) do return nil, "Waiting for audio."
 	d := &app.devices
 	devs := d.playback[:d.playback_count]
 	saved := config.name_string(&mc.device)
 	dev = len(saved) > 0 ? audio.device_find(devs, saved) : audio.device_default(devs)
-	if dev == nil do return nil, len(saved) > 0 ? "Monitor device not connected." : "No default output device."
+	if dev == nil do return nil, len(saved) > 0 ? "Not connected." : "No output device."
 	name := audio.device_name(dev)
-	if audio.is_cable_input(name) do return nil, "Not VB-Cable: calls would hear you twice."
-	if name == config.name_string(&app.open_playback) do return nil, "That's voz's own output. Pick another device."
+	if audio.is_cable_input(name) do return nil, "Not VB-Cable: calls hear you twice."
+	if name == config.name_string(&app.open_playback) do return nil, "That's voz's own output."
 	return dev, ""
 }
 

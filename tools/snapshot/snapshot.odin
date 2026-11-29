@@ -86,8 +86,8 @@ main :: proc() {
 			devices = []string{"Default output", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}, sel = 2,
 		}
 		switch shot.mon {
-		case 1: model.monitor.status = "Playing on Headphones (Arctis 7 Game)"
-		case 2: model.monitor.status, model.monitor.status_kind = "Not VB-Cable: calls would hear you twice.", .Warn
+		case 1: model.monitor.status = "On"
+		case 2: model.monitor.status, model.monitor.status_kind = "Not VB-Cable: calls hear you twice.", .Warn
 		}
 		// Settle the meter on a talking level.
 		for i in 0 ..< 40 {

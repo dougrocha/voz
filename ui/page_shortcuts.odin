@@ -5,10 +5,10 @@ import "../config"
 // Shortcuts page: the Mute switch and the global shortcuts. Click a row, press a combination.
 
 @(private, rodata)
-ACTION_TEXT := [config.Hotkey_Action][2]string{
-	.Toggle_Bypass = {"Bypass", "Pass the mic through untouched"},
-	.Toggle_Mute   = {"Mute", "Silence the output, on / off"},
-	.Push_To_Talk  = {"Push to talk", "Muted except while you hold it"},
+ACTION_TEXT := [config.Hotkey_Action]string{
+	.Toggle_Bypass = "Bypass",
+	.Toggle_Mute   = "Mute",
+	.Push_To_Talk  = "Push to talk",
 }
 
 @(private)
@@ -37,18 +37,12 @@ page_shortcuts :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, res: ^P
 	card(ui, {RX, y, RW, 48})
 	muted := m.muted
 	if toggle(ui, u32(Ctl.Shortcuts_Base) + 1, RX + 16, y + 24, "Mute", &muted) do res.mute = true
-	state := "Off: your voice goes out"
-	if m.muted do state = "Nothing goes out"
-	else if m.ptt do state = m.talking ? "Push-to-talk: talking" : "Push-to-talk: muted until held"
-	label(ui, &ui.f.caption, RX + RW - 16, y + 24, state, m.muted || (m.ptt && !m.talking) ? th.amber : th.faint, .Right)
 	y += 48 + 8
 
-	ROW :: 56
+	ROW :: 44
 	rows_h := f32(len(config.Hotkey_Action)) * ROW
-	card(ui, {RX, y, RW, 40 + rows_h + 6})
-	label(ui, &ui.f.strong, RX + 16, y + 22, "Global shortcuts", th.text)
-	label(ui, &ui.f.caption, RX + RW - 16, y + 22, "work in any app", th.faint, .Right)
-	ry := y + 40
+	card(ui, {RX, y, RW, rows_h + 12})
+	ry := y + 6
 	in_row := false
 	for action in config.Hotkey_Action {
 		row := Rect{RX + 6, ry, RW - 12, ROW}
@@ -68,8 +62,7 @@ page_shortcuts :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, res: ^P
 		cy := ry + ROW / 2
 		hk := m.hotkeys[action]
 		taken := m.hotkey_taken[action] && hk.key != .None
-		label(ui, &ui.f.body, RX + 16, cy - 9, ACTION_TEXT[action][0], th.text)
-		label(ui, &ui.f.caption, RX + 16, cy + 10, taken ? "Taken by another app: pick another" : ACTION_TEXT[action][1], taken ? th.red : th.faint)
+		label(ui, &ui.f.body, RX + 16, cy, ACTION_TEXT[action], th.text)
 
 		buf: [64]u8
 		text: string
@@ -84,29 +77,30 @@ page_shortcuts :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, res: ^P
 			text = hotkey_text(hk, buf[:])
 			if taken do line = th.red
 		}
-		keycap(ui, RX + RW - 16, cy, text, ink, line)
+		kw := keycap(ui, RX + RW - 16, cy, text, ink, line)
+		if taken && !this do label(ui, &ui.f.caption, RX + RW - 16 - kw - 12, cy, "Taken by another app", th.red, .Right)
 		ry += ROW
 	}
 	if p.capturing && ui.pressed && !in_row do p.capturing = false // a click elsewhere cancels
-	y += 40 + rows_h + 6 + 18
+	y += rows_h + 12 + 18
 
-	hint, hint_ink := "Click a shortcut to change it.", th.faint
 	if p.capturing {
-		hint, hint_ink = "Press the keys together.  Esc cancels  ·  Backspace clears", th.sub
-		if p.capture_refused do hint, hint_ink = "Add Ctrl, Alt or Win to that key. Esc cancels.", th.amber
+		hint, hint_ink := "Esc cancels  ·  Backspace clears", th.faint
+		if p.capture_refused do hint, hint_ink = "Add Ctrl, Alt or Win", th.amber
+		label(ui, &ui.f.caption, RX + 16, y, hint, hint_ink, .Left, RW - 32)
 	}
-	label(ui, &ui.f.caption, RX + 16, y, hint, hint_ink, .Left, RW - 32)
 }
 
 // A key cap right-aligned at x.
 @(private)
-keycap :: proc(ui: ^Ui, x, cy: f32, text: string, ink, line: Color) {
+keycap :: proc(ui: ^Ui, x, cy: f32, text: string, ink, line: Color) -> (w: f32) {
 	th := &ui.th
-	w := max(text_width(ui.gc, &ui.f.body, text) / ui.s + 24, 84)
+	w = max(text_width(ui.gc, &ui.f.body, text) / ui.s + 24, 84)
 	r := S(ui, {x - w, cy - 15, w, 30})
 	fill_rrect(ui.c, r, CTRL_RADIUS * ui.s, th.ctrl)
 	stroke_rrect(ui.c, r, CTRL_RADIUS * ui.s, max(1, ui.s), line)
 	label(ui, &ui.f.body, x - w / 2, cy, text, ink, .Center)
+	return
 }
 
 // "Ctrl+Shift+B" with the modifier names people know on this OS. waiting: the modifiers held
