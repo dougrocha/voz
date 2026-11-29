@@ -3,7 +3,7 @@
 Tiny Windows mic processor: mic → high-pass → noise suppression → noise gate → EQ → compressor → VB-Cable.
 Apps (Discord, OBS, …) pick **CABLE Output** as their microphone.
 
-One `voz.exe` (Odin), no installer. It lives in the tray, uses a few MB and does no work while idle.
+One `voz.exe` (Odin), no installer. It lives in the tray and uses a few MB. While idle it only wakes once a minute to check that the audio stream is still alive.
 The window is drawn by voz itself (`ui/`), and it keeps no pixels around while hidden.
 
 ## Use

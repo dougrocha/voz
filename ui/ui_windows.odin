@@ -17,12 +17,15 @@ WM_APP_SHOW        :: win.WM_APP + 3
 @(private) TIMER_SAVE      :: 2
 @(private) TIMER_RETRY     :: 3
 @(private) TIMER_DEVCHANGE :: 4
+@(private) TIMER_HEALTH    :: 5
 
 @(private) METER_MS     :: 33
 @(private) SAVE_MS      :: 1000 // debounce after the last edit
 @(private) DEVCHANGE_MS :: 500  // WM_DEVICECHANGE arrives in bursts
 @(private) RETRY_MS     :: 2000 // device missing: try to reopen
-@(private) RETRY_MAX    :: 30
+@(private) RETRY_MAX    :: 30   // fast tries, then RETRY_SLOW_MS until audio opens
+@(private) RETRY_SLOW_MS :: 30_000
+@(private) HEALTH_MS    :: 60_000 // off screen: the only way to notice a stream that stopped without telling us
 
 @(private) TRAY_ID :: 1
 @(private) ICON_ID :: 1 // resources.rc
@@ -85,6 +88,7 @@ App :: struct {
 	meters:    ^shared.Meters,
 	save_pending: bool,
 	retries_left: int,
+	retry_armed:  bool,
 	status_buf:   [96]u8,
 	status_len:   int,
 	status_kind:  Status_Kind,
@@ -131,6 +135,7 @@ ui_init :: proc(app: ^App, show: bool) -> bool {
 	if !reconcile(app) do retry_arm(app)
 
 	if show do show_window(app, true)
+	else do off_screen(app)
 	return true
 }
 
@@ -246,9 +251,7 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 		switch wp {
 		case TIMER_METER:
 			render(app, true)
-			if audio.engine_state(app.engine) == .Running && !audio.engine_running(app.engine) {
-				if !reconcile(app) do retry_arm(app)
-			}
+			check_stream(app)
 		case TIMER_SAVE:
 			win.KillTimer(hwnd, TIMER_SAVE)
 			save_now(app)
@@ -257,10 +260,13 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 			if !reconcile(app) do retry_arm(app)
 			render(app, false)
 		case TIMER_RETRY:
-			app.retries_left -= 1
-			if reconcile(app) do app.retries_left = 0
-			if app.retries_left <= 0 do win.KillTimer(hwnd, TIMER_RETRY)
+			if !reconcile(app) {
+				app.retries_left -= 1
+				if app.retries_left == 0 do win.SetTimer(hwnd, TIMER_RETRY, RETRY_SLOW_MS, nil)
+			}
 			render(app, false)
+		case TIMER_HEALTH:
+			check_stream(app)
 		}
 		return 0
 
@@ -312,12 +318,19 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 		else do show_window(app, false)
 		return 0
 
+	case win.WM_SIZE:
+		if app.visible {
+			if wp == win.SIZE_MINIMIZED do off_screen(app)
+			else if app.dib == nil do on_screen(app)
+		}
+		return 0
+
 	case win.WM_DPICHANGED:
 		app.dpi = u32(win.HIWORD(wp))
 		r := (^win.RECT)(uintptr(lp))
 		win.SetWindowPos(hwnd, nil, r.left, r.top, r.right - r.left, r.bottom - r.top, win.SWP_NOZORDER | win.SWP_NOACTIVATE)
 		apply_dpi(app)
-		if app.visible { dib_create(app); render(app, false) }
+		if app.dib != nil { dib_create(app); render(app, false) } // on screen: re-make the pixels at the new size
 		return 0
 
 	case win.WM_DESTROY:
@@ -460,20 +473,34 @@ window_shown :: proc(app: ^App) -> bool {
 show_window :: proc(app: ^App, show: bool) {
 	app.visible = show
 	if show {
-		if app.dib == nil do dib_create(app)
 		if !audio.engine_running(app.engine) && !reconcile(app) do retry_arm(app)
-		shared.meters_reset(app.meters)
-		app.last_tick = time.tick_now()
-		render(app, false)
+		on_screen(app)
 		win.ShowWindow(app.hwnd, win.SW_RESTORE)
 		win.SetForegroundWindow(app.hwnd)
-		win.SetTimer(app.hwnd, TIMER_METER, METER_MS, nil)
 	} else {
-		win.KillTimer(app.hwnd, TIMER_METER)
+		off_screen(app)
 		win.ShowWindow(app.hwnd, win.SW_HIDE)
 		app.panel.popup = .None
-		dib_destroy(app)
 	}
+}
+
+// On screen: pixels and the meter timer. Off screen (tray, or minimized, which Win+D does without
+// WM_SYSCOMMAND): neither, just the slow health check.
+@(private)
+on_screen :: proc(app: ^App) {
+	win.KillTimer(app.hwnd, TIMER_HEALTH)
+	if app.dib == nil do dib_create(app)
+	shared.meters_reset(app.meters)
+	app.last_tick = time.tick_now()
+	render(app, false)
+	win.SetTimer(app.hwnd, TIMER_METER, METER_MS, nil)
+}
+
+@(private)
+off_screen :: proc(app: ^App) {
+	win.KillTimer(app.hwnd, TIMER_METER)
+	dib_destroy(app)
+	win.SetTimer(app.hwnd, TIMER_HEALTH, HEALTH_MS, nil)
 }
 
 // ---------------------------------------------------------------------------
@@ -506,6 +533,16 @@ playback_target :: proc(app: ^App) -> ^audio.Device_Info {
 // Make the open devices match the wanted ones. Restarts only on a mismatch or a dead device.
 @(private)
 reconcile :: proc(app: ^App) -> bool {
+	ok := reconcile_open(app)
+	if ok && app.retry_armed { // audio is back, by whichever path: stop retrying
+		win.KillTimer(app.hwnd, TIMER_RETRY)
+		app.retry_armed = false
+	}
+	return ok
+}
+
+@(private)
+reconcile_open :: proc(app: ^App) -> bool {
 	audio.engine_enumerate(app.engine, &app.devices)
 	play := playback_target(app)
 	if play == nil {
@@ -551,7 +588,16 @@ params_changed :: proc(app: ^App) {
 @(private)
 retry_arm :: proc(app: ^App) {
 	app.retries_left = RETRY_MAX
+	app.retry_armed = true
 	win.SetTimer(app.hwnd, TIMER_RETRY, RETRY_MS, nil)
+}
+
+// Audio should be playing but isn't (it never opened, or the stream stopped): reopen, or keep retrying.
+@(private)
+check_stream :: proc(app: ^App) {
+	if app.retry_armed || audio.engine_running(app.engine) do return
+	if !reconcile(app) do retry_arm(app)
+	render(app, false)
 }
 
 @(private)
