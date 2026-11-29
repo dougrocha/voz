@@ -157,7 +157,7 @@ panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) 
 		}
 	}
 	ink := kind == .Ok ? th.faint : (kind == .Warn ? th.amber : th.red)
-	label(ui, &ui.f.caption, RX + 16, sy, status, ink, .Left, RW - 24)
+	label(ui, &ui.f.caption, RX, sy, status, ink, .Left, RW)
 
 	// Popup last: drawn on top, owns input while open.
 	if p.popup != .None {
@@ -242,7 +242,7 @@ page_main :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, cap_anchor, 
 	pct: [20]u8
 	pn := copy(pct[:], num_text(pct_num[:], pr.ns_strength * 100, 0))
 	pn += copy(pct[pn:], "%")
-	label(ui, &ui.f.mono, RX + RW - 16, ns_cy, string(pct[:pn]), pr.ns_on ? th.sub : th.disabled, .Right)
+	label(ui, &ui.f.body, RX + RW - 16, ns_cy, string(pct[:pn]), pr.ns_on ? th.sub : th.disabled, .Right)
 	fill_rect(ui.c, S(ui, {RX + 16, y + 48, RW - 32, 1}), th.card_line)
 	changed |= toggle(ui, u32(Ctl.Gate_On), RX + 16, y + 72, "Gate", &pr.gate_on)
 	changed |= toggle(ui, u32(Ctl.Comp_On), RX + 128, y + 72, "Compressor", &pr.comp_on)
@@ -282,7 +282,7 @@ page_advanced :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool 
 	hz: [24]u8
 	hn := copy(hz[:], num_text(hz_num[:], pr.highpass_hz, 0))
 	hn += copy(hz[hn:], " Hz")
-	label(ui, &ui.f.mono, RX + RW - 16, cy, string(hz[:hn]), pr.highpass_on ? th.sub : th.disabled, .Right)
+	label(ui, &ui.f.body, RX + RW - 16, cy, string(hz[:hn]), pr.highpass_on ? th.sub : th.disabled, .Right)
 
 	graph := Rect{RX + 12, y + 44, RW - 24, GRAPH_H}
 	if pr.eq[p.eq_sel].kind == .Off do for b, i in pr.eq do if b.kind != .Off { p.eq_sel = i; break }
@@ -308,7 +308,7 @@ page_advanced :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool 
 	ceil_txt: [24]u8
 	cn := copy(ceil_txt[:], num_text(ceil_num[:], pr.limiter_ceiling_db, 1))
 	cn += copy(ceil_txt[cn:], " dB")
-	label(ui, &ui.f.mono, RX + RW - 16, cy, string(ceil_txt[:cn]), pr.limiter_on ? th.sub : th.disabled, .Right)
+	label(ui, &ui.f.body, RX + RW - 16, cy, string(ceil_txt[:cn]), pr.limiter_on ? th.sub : th.disabled, .Right)
 	return changed
 }
 
@@ -322,7 +322,7 @@ slider_row :: proc(ui: ^Ui, id: Ctl, RX, RW, cy: f32, name: string, v: ^f32, lo,
 	txt: [40]u8
 	n := copy(txt[:], num_text(num[:], v^ * display_mul, step * display_mul < 1 ? 1 : 0))
 	n += copy(txt[n:], unit)
-	label(ui, &ui.f.mono, RX + RW - 16, cy, string(txt[:n]), enabled ? th.sub : th.disabled, .Right)
+	label(ui, &ui.f.body, RX + RW - 16, cy, string(txt[:n]), enabled ? th.sub : th.disabled, .Right)
 	return changed
 }
 

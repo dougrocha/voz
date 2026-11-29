@@ -69,7 +69,6 @@ Fonts :: struct {
 	small:  Font,
 	small_strong: Font,
 	title:  Font,
-	mono:   Font, // 13, numbers and key caps
 }
 
 Cursor :: enum u8 { Arrow, Resize_NS }

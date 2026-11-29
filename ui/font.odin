@@ -1,13 +1,18 @@
 package ui
 
+import "core:os"
 import stbtt "vendor:stb/truetype"
 
-// IBM Plex Sans for words, Plex Mono for numbers and key names. OFL; see fonts/OFL.txt.
+// The system UI font, read once on the first fonts_init (at startup, before allocation is locked).
+when ODIN_OS == .Windows {
+	@(private) FONT_REGULAR  :: "C:/Windows/Fonts/segoeui.ttf"
+	@(private) FONT_SEMIBOLD :: "C:/Windows/Fonts/seguisb.ttf"
+} else {
+	@(private) FONT_REGULAR  :: "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+	@(private) FONT_SEMIBOLD :: "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+}
 
-@(private, rodata) PLEX_SANS          := #load("fonts/IBMPlexSans-Regular.ttf")
-@(private, rodata) PLEX_SANS_SEMIBOLD := #load("fonts/IBMPlexSans-SemiBold.ttf")
-@(private, rodata) PLEX_MONO          := #load("fonts/IBMPlexMono-Regular.ttf")
-@(private, rodata) PLEX_MONO_MEDIUM   := #load("fonts/IBMPlexMono-Medium.ttf")
+@(private) font_regular, font_semibold: []u8
 
 Font_Impl :: struct {
 	info:  stbtt.fontinfo,
@@ -16,13 +21,17 @@ Font_Impl :: struct {
 
 // Sets up every font for DPI scale s. Call again on a DPI change, then reset the glyph cache.
 fonts_init :: proc(f: ^Fonts, s: f32) {
-	font_init(&f.body,         1, PLEX_SANS,          14 * s)
-	font_init(&f.strong,       2, PLEX_SANS_SEMIBOLD, 14 * s)
-	font_init(&f.caption,      3, PLEX_SANS,          12 * s)
-	font_init(&f.small,        4, PLEX_MONO,          10.5 * s)
-	font_init(&f.small_strong, 5, PLEX_MONO_MEDIUM,   10.5 * s)
-	font_init(&f.title,        6, PLEX_SANS_SEMIBOLD, 15 * s)
-	font_init(&f.mono,         7, PLEX_MONO,          13 * s)
+	if font_regular == nil {
+		font_regular, _ = os.read_entire_file(FONT_REGULAR, context.allocator)
+		font_semibold, _ = os.read_entire_file(FONT_SEMIBOLD, context.allocator)
+		if font_semibold == nil do font_semibold = font_regular
+	}
+	font_init(&f.body,         1, font_regular,  14 * s)
+	font_init(&f.strong,       2, font_semibold, 14 * s)
+	font_init(&f.caption,      3, font_regular,  12 * s)
+	font_init(&f.small,        4, font_regular,  10.5 * s)
+	font_init(&f.small_strong, 5, font_semibold, 10.5 * s)
+	font_init(&f.title,        6, font_semibold, 15 * s)
 }
 
 @(private)

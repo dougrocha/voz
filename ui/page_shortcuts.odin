@@ -96,11 +96,11 @@ page_shortcuts :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, res: ^P
 @(private)
 keycap :: proc(ui: ^Ui, x, cy: f32, text: string, ink, line: Color) -> (w: f32) {
 	th := &ui.th
-	w = max(text_width(ui.gc, &ui.f.mono, text) / ui.s + 24, 84)
+	w = max(text_width(ui.gc, &ui.f.body, text) / ui.s + 24, 84)
 	r := S(ui, {x - w, cy - 15, w, 30})
 	fill_rrect(ui.c, r, CTRL_RADIUS * ui.s, th.ctrl)
 	stroke_rrect(ui.c, r, CTRL_RADIUS * ui.s, max(1, ui.s), line)
-	label(ui, &ui.f.mono, x - w / 2, cy, text, ink, .Center)
+	label(ui, &ui.f.body, x - w / 2, cy, text, ink, .Center)
 	return
 }
 
