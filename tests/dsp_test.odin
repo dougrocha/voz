@@ -321,3 +321,49 @@ biquad_response_matches_design :: proc(t: ^testing.T) {
 	_, on := dsp.band_coefs(FS, {kind = .Off})
 	testing.expect(t, !on)
 }
+
+@(test)
+limiter_holds_the_ceiling :: proc(t: ^testing.T) {
+	l := dsp.Limiter{ceiling = dsp.db_to_lin(-1), rel = dsp.time_coef(dsp.LIMITER_RELEASE_MS, FS), gain = 1}
+	block: [480]f32
+	worst: f32
+	for b in 0 ..< 200 {
+		for &s, i in block {
+			n := b * len(block) + i
+			s = 3 * math.sin(f32(n) * 2 * math.PI * 440 / FS) // +9.5 dBFS sine
+			if n % 997 == 0 do s = -4 // spikes
+		}
+		dsp.limiter_block(&l, block[:])
+		for s in block do worst = max(worst, abs(s))
+	}
+	testing.expectf(t, worst <= l.ceiling + 1e-6, "peak %v over ceiling %v", worst, l.ceiling)
+	testing.expect(t, l.gr_db > 9, "reports the reduction")
+
+	// Below the ceiling, once released, it passes audio unchanged.
+	for _ in 0 ..< 100 {
+		for &s, i in block do s = 0.5 * math.sin(f32(i) * 2 * math.PI * 440 / FS)
+		dsp.limiter_block(&l, block[:])
+	}
+	for &s, i in block do s = 0.5 * math.sin(f32(i) * 2 * math.PI * 440 / FS)
+	want := block
+	dsp.limiter_block(&l, block[:])
+	for s, i in block do testing.expectf(t, abs(s - want[i]) < 1e-4, "changed quiet audio at %d", i)
+}
+
+@(test)
+chain_output_stays_under_limiter_ceiling :: proc(t: ^testing.T) {
+	p := dsp.params_default()
+	p.input_gain_db = 24
+	p.comp_makeup_db = 24
+	p.limiter_ceiling_db = -3
+	ch: dsp.Chain
+	dsp.chain_init(&ch, &p, FS)
+	block: [480]f32
+	ceil := dsp.db_to_lin(-3)
+	for b in 0 ..< 100 {
+		for &s, i in block do s = 0.8 * math.sin(f32(b * 480 + i) * 2 * math.PI * 300 / FS)
+		dsp.chain_process(&ch, block[:])
+		for s in block do testing.expectf(t, abs(s) <= ceil + 1e-6, "block %d: %v over %v", b, abs(s), ceil)
+		if abs(block[0]) > ceil + 1e-6 do return
+	}
+}

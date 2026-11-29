@@ -31,6 +31,7 @@ Ctl :: enum u32 {
 	EQ0, EQ1, EQ2, EQ3,
 	Gate_Release, Comp_Attack, Comp_Release,
 	Gate_Voice, Voice_Thresh,
+	Limiter_On, Limiter_Ceiling,
 	Popup_Items = 1000, // + item index
 }
 
@@ -221,8 +222,8 @@ page_advanced :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool 
 	changed := false
 	if back_header(ui, u32(Ctl.Back), RX, HEADER + 16, "Advanced") do p.page = .Main
 
-	ROW     :: 32
-	GRAPH_H :: 130
+	ROW     :: 30
+	GRAPH_H :: 110
 	y: f32 = HEADER + 40
 	card(ui, {RX, y, RW, 44 + GRAPH_H + 38})
 	cy := y + 24
@@ -243,7 +244,7 @@ page_advanced :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool 
 	label(ui, &ui.f.caption, RX + RW - 16, ry, "drag  ·  scroll for width", th.faint, .Right)
 	y += 44 + GRAPH_H + 38 + 8
 
-	card(ui, {RX, y, RW, 5 * ROW + 12})
+	card(ui, {RX, y, RW, 6 * ROW + 12})
 	cy = y + 6 + ROW / 2
 	if toggle(ui, u32(Ctl.Gate_Voice), RX + 16, cy, "Voice-activated gate", &pr.gate_voice) {
 		changed = true
@@ -253,7 +254,14 @@ page_advanced :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool 
 	changed |= slider_row(ui, .Voice_Thresh, RX, RW, cy, "Confidence", &pr.gate_voice_thresh, 0.05, 0.95, 0.05, "%", pr.gate_on && pr.gate_voice, 100); cy += ROW
 	changed |= slider_row(ui, .Gate_Release, RX, RW, cy, "Gate release", &pr.gate_release_ms, 10, 1000, 10, " ms", pr.gate_on); cy += ROW
 	changed |= slider_row(ui, .Comp_Attack, RX, RW, cy, "Comp attack", &pr.comp_attack_ms, 0.5, 100, 0.5, " ms", pr.comp_on); cy += ROW
-	changed |= slider_row(ui, .Comp_Release, RX, RW, cy, "Comp release", &pr.comp_release_ms, 10, 1000, 10, " ms", pr.comp_on)
+	changed |= slider_row(ui, .Comp_Release, RX, RW, cy, "Comp release", &pr.comp_release_ms, 10, 1000, 10, " ms", pr.comp_on); cy += ROW
+	changed |= toggle(ui, u32(Ctl.Limiter_On), RX + 16, cy, "Limiter", &pr.limiter_on)
+	changed |= slider(ui, u32(Ctl.Limiter_Ceiling), {RX + 112, cy - 12, RW - 112 - 76, 24}, &pr.limiter_ceiling_db, -12, 0, 0.5, pr.limiter_on)
+	ceil_num: [16]u8
+	ceil_txt: [24]u8
+	cn := copy(ceil_txt[:], num_text(ceil_num[:], pr.limiter_ceiling_db, 1))
+	cn += copy(ceil_txt[cn:], " dB")
+	label(ui, &ui.f.body, RX + RW - 16, cy, string(ceil_txt[:cn]), pr.limiter_on ? th.sub : th.disabled, .Right)
 	return changed
 }
 
@@ -390,7 +398,7 @@ meter_advance :: proc(p: ^Panel, s: dsp.Chain_Stats, dt: f32) {
 	out_db := to_db(s.out_peak)
 	p.in_db = max(in_db, p.in_db - fall)
 	p.out_db = max(out_db, p.out_db - fall)
-	p.gr_db = max(s.comp_gr_db, p.gr_db - 2 * fall)
+	p.gr_db = max(s.comp_gr_db + s.limiter_gr_db, p.gr_db - 2 * fall) // total: compressor + limiter
 	p.vad = s.vad
 	if s.ns_suspended do p.ns_suspended = true
 	if in_db >= p.peak_db {

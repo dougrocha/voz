@@ -55,7 +55,7 @@ config_default :: proc "contextless" () -> Config {
 @(private) Kind :: enum u8 { Bool, F32, EQ_Kind, Name, Hotkey }
 
 // Each section is a TOML table, in file order. Eq is an array of tables: one [[eq]] per band.
-@(private) Sec :: enum u8 { Root, Highpass, Noise, Gate, Eq, Compressor, Devices, Hotkeys, App }
+@(private) Sec :: enum u8 { Root, Highpass, Noise, Gate, Eq, Compressor, Limiter, Devices, Hotkeys, App }
 
 @(private) Sec_Info :: struct {
 	name:   string,
@@ -74,6 +74,7 @@ SECS := [Sec]Sec_Info{
 	.Gate       = {"gate",       "mutes the mic between words",                               1, 0},
 	.Eq         = {"eq",         "EQ bands in order; kind = off | peaking | low_shelf | high_shelf", EQ_BANDS, size_of(dsp.EQ_Band)},
 	.Compressor = {"compressor", "evens out loud and quiet speech",                           1, 0},
+	.Limiter    = {"limiter",    "last stage: the output never goes above the ceiling",      1, 0},
 	.Devices    = {"devices",    "matched by name; \"\" = system default (playback: VB-Cable)", 1, 0},
 	.Hotkeys    = {"hotkeys",    "global shortcuts, e.g. \"Ctrl+Shift+B\"; \"\" = none",           1, 0},
 	.App        = {"app",        "",                                                          1, 0},
@@ -125,6 +126,9 @@ KEYS := [?]Setting{
 	{.Compressor, "attack_ms",    .F32,  P + offset_of(dsp.Params, comp_attack_ms),  "0 .. 200", "comp_attack_ms"},
 	{.Compressor, "release_ms",   .F32,  P + offset_of(dsp.Params, comp_release_ms), "0 .. 2000", "comp_release_ms"},
 	{.Compressor, "makeup_db",    .F32,  P + offset_of(dsp.Params, comp_makeup_db),  "0 .. 24", "comp_makeup_db"},
+
+	{.Limiter, "on",         .Bool, P + offset_of(dsp.Params, limiter_on),         "", ""},
+	{.Limiter, "ceiling_db", .F32,  P + offset_of(dsp.Params, limiter_ceiling_db), "-12 .. 0", ""},
 
 	{.Devices, "capture",  .Name, DV + offset_of(Device_Choice, capture),  "", "capture_device"},
 	{.Devices, "playback", .Name, DV + offset_of(Device_Choice, playback), "", "playback_device"},
@@ -412,4 +416,5 @@ config_sanitize :: proc "contextless" (c: ^Config) {
 	fix(&p.comp_release_ms,   0, 2000, 120)
 	fix(&p.comp_makeup_db,    0, 24, 4)
 	fix(&p.output_gain_db,  -24, 24, 0)
+	fix(&p.limiter_ceiling_db, -12, 0, -1)
 }

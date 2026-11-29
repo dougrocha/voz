@@ -49,6 +49,7 @@ Meters :: struct {
 	out_peak:   u32,
 	gate_gain:  u32,
 	comp_gr_db: u32,
+	limiter_gr_db: u32, // peak-held like the levels: a limit often lasts one block
 	vad:        u32, // f32 bits; < 0 when RNNoise isn't running
 	ns_suspended: u32,
 	xruns:      u32,
@@ -60,6 +61,7 @@ meters_store :: proc "contextless" (m: ^Meters, s: dsp.Chain_Stats) {
 	store_max(&m.out_peak, s.out_peak)
 	sync.atomic_store_explicit(&m.gate_gain,  transmute(u32)s.gate_gain,  .Relaxed)
 	sync.atomic_store_explicit(&m.comp_gr_db, transmute(u32)s.comp_gr_db, .Relaxed)
+	store_max(&m.limiter_gr_db, s.limiter_gr_db)
 	sync.atomic_store_explicit(&m.vad, transmute(u32)s.vad, .Relaxed)
 	sync.atomic_store_explicit(&m.ns_suspended, u32(s.ns_suspended), .Relaxed)
 }
@@ -71,6 +73,7 @@ meters_load :: proc(m: ^Meters) -> dsp.Chain_Stats {
 		out_peak   = transmute(f32)sync.atomic_exchange_explicit(&m.out_peak, 0, .Relaxed),
 		gate_gain  = transmute(f32)sync.atomic_load_explicit(&m.gate_gain,  .Relaxed),
 		comp_gr_db = transmute(f32)sync.atomic_load_explicit(&m.comp_gr_db, .Relaxed),
+		limiter_gr_db = transmute(f32)sync.atomic_exchange_explicit(&m.limiter_gr_db, 0, .Relaxed),
 		vad        = transmute(f32)sync.atomic_load_explicit(&m.vad, .Relaxed),
 		ns_suspended = sync.atomic_load_explicit(&m.ns_suspended, .Relaxed) != 0,
 	}
@@ -96,4 +99,5 @@ store_max :: #force_inline proc "contextless" (dst: ^u32, v: f32) {
 meters_reset :: proc(m: ^Meters) {
 	sync.atomic_store_explicit(&m.in_peak, 0, .Relaxed)
 	sync.atomic_store_explicit(&m.out_peak, 0, .Relaxed)
+	sync.atomic_store_explicit(&m.limiter_gr_db, 0, .Relaxed)
 }

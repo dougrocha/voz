@@ -44,6 +44,9 @@ Params :: struct {
 	comp_makeup_db:  f32,
 
 	output_gain_db:  f32,
+
+	limiter_on:         bool, // last stage: output never goes above the ceiling
+	limiter_ceiling_db: f32,
 }
 
 // Sensible starting point for a voice mic.
@@ -81,6 +84,9 @@ params_default :: proc "contextless" () -> Params {
 		comp_makeup_db  = 4,
 
 		output_gain_db  = 0,
+
+		limiter_on         = true,
+		limiter_ceiling_db = -1,
 	}
 }
 
@@ -137,6 +143,10 @@ chain_apply_params :: proc "contextless" (ch: ^Chain, p: ^Params, fs: f32) {
 	// Envelope runs per sample, so per-sample coefficients.
 	c.att          = time_coef(p.comp_attack_ms, fs)
 	c.rel          = time_coef(p.comp_release_ms, fs)
+
+	ch.limiter_on     = p.limiter_on
+	ch.limiter.ceiling = db_to_lin(p.limiter_ceiling_db)
+	ch.limiter.rel     = time_coef(LIMITER_RELEASE_MS, fs)
 }
 
 // First-time setup: coefficients + clean state. ns: the engine's RNNoise state, or nil.

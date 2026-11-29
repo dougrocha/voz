@@ -216,6 +216,32 @@ compressor_block :: proc "contextless" (c: ^Compressor, block: []f32) {
 	c.env, c.gain = env, gain
 }
 
+// Limiter: instant attack, smooth release, no lookahead (no added latency). Gain drops to exactly
+// ceiling / |x| on a sample that would go over, so the output never exceeds the ceiling.
+
+LIMITER_RELEASE_MS :: 60
+
+Limiter :: struct {
+	ceiling: f32, // linear
+	rel:     f32,
+	gain:    f32,
+	gr_db:   f32, // deepest reduction in the last block, for meters
+}
+
+limiter_block :: proc "contextless" (l: ^Limiter, block: []f32) {
+	ceil, rel, g := l.ceiling, l.rel, l.gain
+	low: f32 = 1
+	for &s in block {
+		x := abs(s)
+		target: f32 = x > ceil ? ceil / x : 1
+		g = target < g ? target : target + rel * (g - target)
+		s *= g
+		low = min(low, g)
+	}
+	l.gain = g
+	l.gr_db = -lin_to_db(low)
+}
+
 // Noise suppression: RNNoise on whole 480-sample frames. Output lags input by NS_DELAY,
 // so the dry path runs through the same delay and strength is a phase-aligned dry/wet mix.
 
@@ -261,6 +287,7 @@ Chain :: struct {
 	highpass_on: bool,
 	gate_on:     bool,
 	comp_on:     bool,
+	limiter_on:  bool,
 
 	input_gain:  f32, // linear, precomputed
 	output_gain: f32, // linear, precomputed
@@ -271,6 +298,7 @@ Chain :: struct {
 	eq_active:   [EQ_BANDS]u8, // indices of enabled bands, packed
 	eq_count:    int,
 	comp:        Compressor,
+	limiter:     Limiter,
 
 	// Noise suppression. ns is owned by the engine (created once); nil = unavailable.
 	ns:           ^Denoise_State,
@@ -289,7 +317,7 @@ Chain :: struct {
 }
 
 Chain_Stats :: struct {
-	in_peak, out_peak, gate_gain, comp_gr_db: f32,
+	in_peak, out_peak, gate_gain, comp_gr_db, limiter_gr_db: f32,
 	vad:          f32,  // < 0 when RNNoise isn't running
 	ns_suspended: bool,
 }
@@ -301,6 +329,7 @@ chain_reset_state :: proc "contextless" (ch: ^Chain) {
 	ch.gate.gain      = ch.gate.floor
 	ch.comp.env       = 0
 	ch.comp.gain      = db_to_lin(ch.comp.makeup_db)
+	ch.limiter.gain   = 1
 	ch.in_peak, ch.out_peak = 0, 0
 }
 
@@ -334,9 +363,11 @@ chain_process :: proc "contextless" (ch: ^Chain, block: []f32) {
 	if ch.comp_on     do compressor_block(&ch.comp, block)
 
 	og := ch.output_gain
+	for &s in block do s *= og
+	if ch.limiter_on do limiter_block(&ch.limiter, block)
 	p = 0
 	for &s in block {
-		s = clamp(s * og, -1, 1)
+		s = clamp(s, -1, 1)
 		p = max(p, abs(s))
 	}
 	ch.out_peak = p
@@ -348,6 +379,7 @@ chain_stats :: proc "contextless" (ch: ^Chain) -> Chain_Stats {
 		out_peak   = ch.out_peak,
 		gate_gain    = ch.gate_on ? ch.gate.gain : 1,
 		comp_gr_db   = ch.comp_on ? ch.comp.gr_db : 0,
+		limiter_gr_db = ch.limiter_on ? ch.limiter.gr_db : 0,
 		vad          = ch.ns_run ? ch.vad : -1,
 		ns_suspended = ch.ns_suspended,
 	}
