@@ -108,12 +108,32 @@ main :: proc() {
 		ui.canvas_full_clip(&canvas)
 		fmt.printf("%s @%.1fx: full frame %.2f ms, meter tick %.2f ms\n", shot.name, scale, full, tick)
 
-		u.mx, u.my = shot.hover.x, shot.hover.y
+		// The picture is drawn the way the app draws: through a Recorder, onto pixels that have
+		// never been painted. The same frame drawn straight onto the canvas used so far must match
+		// it, bar the half-covered last row and column of a fractional scale.
+		shown := make([]u32, w * h)
+		rec := new(ui.Recorder)
+		canvas2 := ui.Canvas{px = raw_data(shown), w = w, h = h, rec = rec}
+		u2, panel2 := u, panel
+		u2.c = &canvas2
+		u2.mx, u2.my = shot.hover.x, shot.hover.y
 		model.stats_new = false
+		ui.canvas_begin(&canvas2)
+		ui.panel_frame(&u2, &panel2, &model)
+		ui.canvas_end(&canvas2)
+
+		u.mx, u.my = shot.hover.x, shot.hover.y
 		ui.panel_frame(&u, &panel, &model)
+		cover_w, cover_h := i32(ui.PANEL_W * scale), i32(ui.PANEL_H * scale)
+		for y in 0 ..< cover_h do for x in 0 ..< cover_w {
+			if pixels[y * w + x] != shown[y * w + x] {
+				fmt.eprintf("%s: recorded and direct drawing differ at (%d, %d)\n", shot.name, x, y)
+				os.exit(1)
+			}
+		}
 
 		rgba := make([]u8, w * h * 4)
-		for px, i in pixels {
+		for px, i in shown {
 			rgba[i * 4 + 0] = u8(px >> 16)
 			rgba[i * 4 + 1] = u8(px >> 8)
 			rgba[i * 4 + 2] = u8(px)

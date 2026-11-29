@@ -72,6 +72,7 @@ App :: struct {
 	mem_dc:    win.HDC,
 	dib:       win.HBITMAP,
 	canvas:    Canvas,
+	rec:       Recorder, // what the canvas shows, so a frame repaints only what changed
 	gc:        Glyph_Cache,
 	fonts:     Fonts,
 	ui:        Ui,
@@ -435,16 +436,17 @@ render :: proc(app: ^App, meter_tick: bool) {
 		m.dt = f32(time.duration_seconds(time.tick_diff(app.last_tick, now)))
 		app.last_tick = now
 		m.stats, m.stats_new = shared.meters_load(app.meters), true
-		if app.panel.popup == .None && app.ui.active == 0 do app.canvas.clip = panel_meter_clip(&app.ui)
-		else do canvas_full_clip(&app.canvas) // a popup or drag may overlap the meter
-	} else {
-		canvas_full_clip(&app.canvas)
 	}
 
+	// The panel lists what it draws and canvas_end repaints only what differs from the last
+	// frame: a few segments on a meter tick, nothing when the mouse moved over nothing.
+	canvas_begin(&app.canvas)
 	res := panel_frame(&app.ui, &app.panel, &m)
-	c := app.canvas.clip
-	rect := win.RECT{c.x0, c.y0, c.x1, c.y1}
-	win.InvalidateRect(app.hwnd, &rect, false)
+	dirty := canvas_end(&app.canvas)
+	for c in dirty.rects[:dirty.n] {
+		rect := win.RECT{c.x0, c.y0, c.x1, c.y1}
+		win.InvalidateRect(app.hwnd, &rect, false)
+	}
 
 	if res.minimize do show_window(app, false)
 	if res.close do win.PostMessageW(app.hwnd, win.WM_CLOSE, 0, 0)
@@ -513,6 +515,7 @@ apply_dpi :: proc(app: ^App) {
 	app.ui.s = s
 	fonts_init(&app.fonts, s)
 	glyph_cache_reset(&app.gc)
+	recorder_invalidate(&app.rec) // same Font pointers, different glyphs
 
 	// No frame (WM_NCCALCSIZE), so the window is exactly the panel. SWP_FRAMECHANGED makes
 	// Windows re-ask WM_NCCALCSIZE after creation.
@@ -533,8 +536,9 @@ dib_create :: proc(app: ^App) {
 	if app.dib == nil do return
 	app.mem_dc = win.CreateCompatibleDC(nil)
 	win.SelectObject(app.mem_dc, win.HGDIOBJ(app.dib))
-	app.canvas = {px = ([^]u32)(bits), w = w, h = h}
+	app.canvas = {px = ([^]u32)(bits), w = w, h = h, rec = &app.rec}
 	canvas_full_clip(&app.canvas)
+	recorder_invalidate(&app.rec) // new pixels: nothing is on them yet
 }
 
 @(private)

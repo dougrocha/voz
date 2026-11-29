@@ -506,11 +506,38 @@ meter_advance :: proc(p: ^Panel, s: dsp.Chain_Stats, dt: f32) {
 
 // Fixed-point text without strconv's forced '+' sign.
 num_text :: proc(buf: []u8, v: f32, decimals: int) -> string {
+	// The same few values are formatted every frame, and strconv is slow: keep its answers.
+	bits := transmute(u32)v
+	m := &num_memo[((bits * 2654435761) >> 26 ~ u32(decimals)) & (NUM_MEMO - 1)]
+	if m.len > 0 && m.bits == bits && m.decimals == decimals && m.buf_len == len(buf) {
+		copy(buf, m.text[:m.len])
+		return string(buf[:m.len])
+	}
 	k := math.pow(f32(10), f32(decimals))
 	r := drop_negative_zero(math.round(v * k) / k)
 	s := strconv.write_float(buf, f64(r), 'f', decimals, 32)
-	return len(s) > 0 && s[0] == '+' ? s[1:] : s
+	if len(s) > 0 && s[0] == '+' do s = s[1:]
+	if len(s) > 0 && len(s) <= len(m.text) {
+		m.bits, m.decimals, m.buf_len, m.len = bits, decimals, len(buf), len(s)
+		copy(m.text[:], s)
+	}
+	return s
 }
+
+@(private) NUM_MEMO :: 64 // power of two
+
+// One num_text result, for exactly the value, decimals and buffer size it was made with.
+@(private)
+Num_Memo :: struct {
+	bits:     u32,
+	decimals: int,
+	buf_len:  int,
+	len:      int,
+	text:     [24]u8,
+}
+
+// Per thread: the UI has one, and the tests run panels on several at once.
+@(private, thread_local) num_memo: [NUM_MEMO]Num_Memo
 
 @(private)
 drop_negative_zero :: #force_inline proc "contextless" (v: f32) -> f32 {

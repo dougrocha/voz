@@ -1,6 +1,7 @@
 package tests
 
 import "core:math"
+import "core:strconv"
 import "core:testing"
 
 import "../ui"
@@ -132,6 +133,59 @@ ref_stroke_line :: proc(c: ^ui.Canvas, ax, ay, bx, by, width: f32, col: ui.Color
 	}
 }
 
+// ui's integer floor, ceil and round against math's, across the range pixels live in and beyond.
+@(test)
+int_rounding_matches_math :: proc(t: ^testing.T) {
+	check :: proc(t: ^testing.T, v: f32) -> bool {
+		ok := ui.ifloor(v) == i32(math.floor(v)) && ui.iceil(v) == i32(math.ceil(v)) && ui.iround(v) == i32(math.round(v))
+		testing.expectf(t, ok, "%v: floor %d/%d, ceil %d/%d, round %d/%d", v,
+			ui.ifloor(v), i32(math.floor(v)), ui.iceil(v), i32(math.ceil(v)), ui.iround(v), i32(math.round(v)))
+		return ok
+	}
+	// Every quarter step, and the floats just either side of it.
+	for i in -40_000 ..= 40_000 {
+		v := f32(i) * 0.25
+		if !check(t, v) || !check(t, math.nextafter(v, max(f32))) || !check(t, math.nextafter(v, min(f32))) do return
+	}
+	rng := Lcg{9}
+	for _ in 0 ..< 200_000 {
+		if !check(t, lcg_next(&rng) * 5000) || !check(t, lcg_next(&rng) * 2e9) || !check(t, lcg_next(&rng) * 3) do return
+	}
+	for v in ([?]f32{0, -0.0, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999997, -0.49999997, 8388607.5, -8388607.5, 16777216, 2147483520, -2147483648}) {
+		if !check(t, v) do return
+	}
+}
+
+// num_text keeps its answers; they must be the ones strconv gives, whatever was asked before.
+@(test)
+num_text_matches_strconv :: proc(t: ^testing.T) {
+	plain :: proc(buf: []u8, v: f32, decimals: int) -> string {
+		k := math.pow(f32(10), f32(decimals))
+		r := math.round(v * k) / k
+		if r == 0 do r = 0
+		s := strconv.write_float(buf, f64(r), 'f', decimals, 32)
+		return len(s) > 0 && s[0] == '+' ? s[1:] : s
+	}
+	rng := Lcg{10}
+	a, b: [32]u8
+	for i in 0 ..< 60_000 {
+		v: f32
+		switch i % 4 {
+		case 0: v = math.round(lcg_next(&rng) * 60)        // dB steps
+		case 1: v = math.round(lcg_next(&rng) * 120) / 2   // half dB
+		case 2: v = lcg_next(&rng) * 20000                 // Hz
+		case 3: v = lcg_next(&rng)
+		}
+		decimals := i % 3
+		size := i % 5 == 0 ? 16 : 32
+		got, want := ui.num_text(a[:size], v, decimals), plain(b[:size], v, decimals)
+		if got != want {
+			testing.expectf(t, false, "%v with %d decimals: %q, strconv gives %q", v, decimals, got, want)
+			return
+		}
+	}
+}
+
 DRAW_W :: 112
 DRAW_H :: 84
 
@@ -251,6 +305,7 @@ fill_shadow_matches_reference :: proc(t: ^testing.T) {
 		r, radius, col := rand_rect(&rng), rand_radius(&rng), rand_color(&rng)
 		if i % 5 == 0 { r.h = r.w; radius = r.w / 2 }
 		blur := coord(&rng, 0, 20)
+		if i % 17 == 0 do r.w = -r.w // nothing stops a caller: the shadow still has to match
 		ref_fill_shadow(&p.a, r, radius, blur, col)
 		ui.fill_shadow(&p.b, r, radius, blur, col)
 		if !draw_pair_same(t, p, "fill_shadow", i) do return

@@ -1,7 +1,5 @@
 package ui
 
-import "core:math"
-
 // Glyph cache: one fixed 8-bit atlas + open-addressed table. Glyphs are rasterized on first
 // use by the platform backend (GDI on Windows, stb_truetype elsewhere) and shelf-packed.
 // When the atlas or table fills up, the whole cache resets (rare: a DPI change does it too).
@@ -9,6 +7,7 @@ import "core:math"
 ATLAS       :: 512
 GLYPH_SLOTS :: 2048 // power of two
 SCRATCH     :: 128  // max glyph bitmap side
+QUICK_FONTS :: 8    // font ids below this get the ASCII shortcut
 
 Font :: struct {
 	id:      u8,  // 1..255, part of the cache key
@@ -33,6 +32,27 @@ Glyph_Cache :: struct {
 	shelf_x: i32,
 	shelf_y: i32,
 	shelf_h: i32,
+	luts:    [2]Alpha_Lut, // [0] for opaque text, [1] for whichever other alpha was drawn last
+	quick:   [QUICK_FONTS][128]u16, // slot + 1 of an ASCII glyph, by font id; 0 = not looked up yet
+}
+
+// What blend() makes of each atlas coverage value for one text alpha: the float work is done
+// once per alpha instead of once per pixel.
+Alpha_Lut :: struct {
+	alpha: u32,
+	ready: bool,
+	a:     [256]u8,
+}
+
+@(private)
+alpha_lut :: proc "contextless" (gc: ^Glyph_Cache, col: Color) -> ^[256]u8 {
+	alpha := u32(col) >> 24
+	l := &gc.luts[alpha == 255 ? 0 : 1]
+	if !l.ready || l.alpha != alpha {
+		for &v, i in l.a do v = u8(u32(f32(alpha) * (f32(i) * (1.0 / 255)) + 0.5))
+		l.alpha, l.ready = alpha, true
+	}
+	return &l.a
 }
 
 // What a backend produces into a caller-provided scratch bitmap.
@@ -44,18 +64,27 @@ Raster :: struct {
 
 glyph_cache_reset :: proc "contextless" (gc: ^Glyph_Cache) {
 	gc.slots = {}
+	gc.quick = {}
 	gc.count = 0
 	gc.shelf_x, gc.shelf_y, gc.shelf_h = 0, 0, 0
 }
 
 @(private)
-glyph_get :: proc(gc: ^Glyph_Cache, f: ^Font, cp: rune) -> Glyph {
+glyph_get :: proc "contextless" (gc: ^Glyph_Cache, f: ^Font, cp: rune) -> Glyph {
+	// Nearly every lookup is ASCII in one of the six fonts: those skip the hash probe.
+	ascii := u32(cp) < 128 && f.id < QUICK_FONTS
+	if ascii {
+		if q := gc.quick[f.id][cp]; q != 0 do return gc.slots[q - 1]
+	}
 	key := u32(f.id) << 24 | (u32(cp) & 0x00FFFFFF)
 	mask := u32(GLYPH_SLOTS - 1)
 	i := (key * 2654435761) >> 21 & mask
 	for {
 		s := &gc.slots[i]
-		if s.key == key do return s^
+		if s.key == key {
+			if ascii do gc.quick[f.id][cp] = u16(i + 1)
+			return s^
+		}
 		if s.key == 0 do break
 		i = (i + 1) & mask
 	}
@@ -94,13 +123,18 @@ glyph_get :: proc(gc: ^Glyph_Cache, f: ^Font, cp: rune) -> Glyph {
 }
 
 // Draws s with its baseline at y. Returns the pen x after the last glyph.
-draw_text :: proc(c: ^Canvas, gc: ^Glyph_Cache, f: ^Font, x, y: f32, s: string, col: Color) -> f32 {
+draw_text :: proc "contextless" (c: ^Canvas, gc: ^Glyph_Cache, f: ^Font, x, y: f32, s: string, col: Color) -> f32 {
+	if recording(c) {
+		if pen, ok := record_text(c, gc, f, x, y, s, col); ok do return pen
+	}
 	pen := x
-	by := i32(math.round(y))
+	by := iround(y)
+	lut := alpha_lut(gc, col)
+	solid := u32(col) | 0xFF000000
 	for cp in s {
 		g := glyph_get(gc, f, cp)
 		if g.w > 0 {
-			gx := i32(math.round(pen)) + i32(g.ox)
+			gx := iround(pen) + i32(g.ox)
 			gy := by + i32(g.oy)
 			x0, y0 := max(gx, c.clip.x0), max(gy, c.clip.y0)
 			x1, y1 := min(gx + i32(g.w), c.clip.x1), min(gy + i32(g.h), c.clip.y1)
@@ -108,14 +142,34 @@ draw_text :: proc(c: ^Canvas, gc: ^Glyph_Cache, f: ^Font, x, y: f32, s: string, 
 				src := gc.atlas[(i32(g.y) + py - gy) * ATLAS + i32(g.x):]
 				row := c.px[py * c.w:]
 				for px in x0 ..< x1 {
-					a := src[px - gx]
-					if a != 0 do blend(&row[px], col, f32(a) * (1.0 / 255))
+					a := u32(lut[src[px - gx]])
+					if a == 0 do continue
+					if a == 255 do row[px] = solid
+					else do blend_alpha(&row[px], u32(col), a)
 				}
 			}
 		}
 		pen += g.adv
 	}
 	return pen
+}
+
+// The pixels draw_text would touch, and the pen position it would return.
+@(private)
+text_bounds :: proc "contextless" (gc: ^Glyph_Cache, f: ^Font, x, y: f32, s: string) -> (b: Clip, pen: f32) {
+	pen = x
+	by := iround(y)
+	b = {max(i32), max(i32), min(i32), min(i32)}
+	for cp in s {
+		g := glyph_get(gc, f, cp)
+		if g.w > 0 {
+			gx := iround(pen) + i32(g.ox)
+			gy := by + i32(g.oy)
+			b = {min(b.x0, gx), min(b.y0, gy), max(b.x1, gx + i32(g.w)), max(b.y1, gy + i32(g.h))}
+		}
+		pen += g.adv
+	}
+	return
 }
 
 text_width :: proc(gc: ^Glyph_Cache, f: ^Font, s: string) -> f32 {
@@ -143,13 +197,11 @@ draw_label :: proc(c: ^Canvas, gc: ^Glyph_Cache, f: ^Font, x, cy: f32, s: string
 	text := s
 	ell := false
 	if max_w > 0 do text, ell = text_fit(gc, f, s, max_w)
-	w := text_width(gc, f, text)
-	if ell do w += glyph_get(gc, f, '…').adv
 	x0 := x
-	switch align {
-	case .Left:
-	case .Center: x0 = x - w * 0.5
-	case .Right:  x0 = x - w
+	if align != .Left { // only these need the width up front
+		w := text_width(gc, f, text)
+		if ell do w += glyph_get(gc, f, '…').adv
+		x0 = align == .Center ? x - w * 0.5 : x - w
 	}
 	base := cy + (f.ascent - f.descent) * 0.5 // optical center of the line box
 	pen := draw_text(c, gc, f, x0, base, text, col)

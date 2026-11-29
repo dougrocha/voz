@@ -34,7 +34,7 @@ font_init :: proc(f: ^Font, id: u8, data: []u8, px: f32) -> bool {
 }
 
 @(private)
-font_raster :: proc(f: ^Font, cp: rune, out: []u8, stride: i32) -> (r: Raster, ok: bool) {
+font_raster :: proc "contextless" (f: ^Font, cp: rune, out: []u8, stride: i32) -> (r: Raster, ok: bool) {
 	g := stbtt.FindGlyphIndex(&f.impl.info, cp)
 	if g == 0 && cp != ' ' do return {}, false
 	adv, lsb: i32
