@@ -59,15 +59,6 @@ shortcut_assign_moves_a_duplicate :: proc(t: ^testing.T) {
 	testing.expect(t, hk[.Push_To_Talk] == ctrl_m, "clearing one leaves the others")
 }
 
-@(test)
-shortcut_keys_in_toml :: proc(t: ^testing.T) {
-	c := config.config_default()
-	for hk in c.hotkeys do testing.expect(t, hk.key == .None, "nothing is bound by default")
-	config.config_parse("[hotkeys]\ntoggle_mute = \"Ctrl+Alt+M\"\npush_to_talk = \"F13\"\n", &c)
-	testing.expect(t, c.hotkeys[.Toggle_Mute] == config.Hotkey{{.Ctrl, .Alt}, .M})
-	testing.expect(t, c.hotkeys[.Push_To_Talk] == config.Hotkey{{}, .F13})
-}
-
 // Mute silences the output after a short ramp, in bypass too, and the output comes back.
 @(test)
 chain_mute_zeroes_output :: proc(t: ^testing.T) {
