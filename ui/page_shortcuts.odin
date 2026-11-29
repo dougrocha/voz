@@ -2,7 +2,7 @@ package ui
 
 import "../config"
 
-// Shortcuts page: the Mute switch and the global shortcuts. Click a row, press a combination.
+// Shortcuts page: the global shortcuts. Click a row, press a combination.
 
 @(private, rodata)
 ACTION_TEXT := [config.Hotkey_Action]string{
@@ -32,11 +32,6 @@ page_shortcuts :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, res: ^P
 			p.capture_refused = true
 		}
 	}
-
-	// Mute sits in the header, right aligned.
-	muted := m.muted
-	mute_x := RX + RW - 16 - (36 + 10 + text_width(ui.gc, &ui.f.body, "Mute") / ui.s)
-	if toggle(ui, u32(Ctl.Shortcuts_Base) + 1, mute_x, HEADER + 16, "Mute", &muted) do res.mute = true
 
 	y: f32 = HEADER + 40
 
@@ -73,7 +68,7 @@ page_shortcuts :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, res: ^P
 			text = hotkey_text({mods = ui.mods}, buf[:], true)
 			ink, line = th.accent, th.accent
 		case hk.key == .None:
-			text, ink = "Not set", th.faint
+			text, ink = "Not set", th.sub
 		case:
 			text = hotkey_text(hk, buf[:])
 			if taken do line = th.red
@@ -87,7 +82,7 @@ page_shortcuts :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, res: ^P
 
 	if p.capturing {
 		hint, hint_ink := "Esc cancels, Backspace clears", th.faint
-		if p.capture_refused do hint, hint_ink = "Add Ctrl, Alt or Win", th.amber
+		if p.capture_refused do hint, hint_ink = "Add Ctrl, Alt or Win", th.sub
 		label(ui, &ui.f.caption, RX + 16, y, hint, hint_ink, .Left, RW - 32)
 	}
 }

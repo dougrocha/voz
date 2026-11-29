@@ -24,7 +24,7 @@ monitor_id :: #force_inline proc "contextless" (c: Monitor_Ctl) -> u32 { return 
 // The device dropdown; the popup anchors here too.
 @(private)
 monitor_anchor :: proc "contextless" (RX, RW: f32) -> Rect {
-	return {RX + 112, MONITOR_CARD_Y + 48, RW - 112 - 14, 32}
+	return {RX + ROW_SLIDER_X - 12, MONITOR_CARD_Y + 48, RW - ROW_SLIDER_X - 4, 32}
 }
 
 @(private)
@@ -36,12 +36,12 @@ page_monitor :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool {
 
 	y: f32 = MONITOR_CARD_Y
 	card(ui, {RX, y, RW, 132})
-	changed |= toggle(ui, monitor_id(.On), RX + 16, y + 26, "Hear yourself", mm.on)
+	changed |= switch_row(ui, Ctl(monitor_id(.On)), RX, RW, y + 26, "Hear yourself", mm.on)
 
 	// Words only when something is wrong.
 	if mm.on^ && mm.status_kind != .Ok && len(mm.status) > 0 {
 		ink := mm.status_kind == .Warn ? th.amber : th.red
-		label(ui, &ui.f.caption, RX + RW - 16, y + 26, mm.status, ink, .Right, RW - 200)
+		label(ui, &ui.f.caption, RX + RW - 64, y + 26, mm.status, ink, .Right, RW - 210)
 	}
 
 	anchor := monitor_anchor(RX, RW)

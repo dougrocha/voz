@@ -166,8 +166,8 @@ slider :: proc(ui: ^Ui, id: u32, r: Rect, v: ^f32, lo, hi, step: f32, enabled :=
 toggle :: proc(ui: ^Ui, id: u32, x, cy: f32, text: string, v: ^bool) -> bool {
 	th := &ui.th
 	TW, TH :: 36, 20
-	lw := text_width(ui.gc, &ui.f.body, text) / ui.s
-	it := interact(ui, id, {x, cy - 16, TW + 10 + lw, 32})
+	lw := len(text) > 0 ? 10 + text_width(ui.gc, &ui.f.body, text) / ui.s : 0
+	it := interact(ui, id, {x, cy - 16, TW + lw, 32})
 	if it.clicked do v^ = !v^
 
 	pill := S(ui, {x, cy - TH / 2, TW, TH})
@@ -177,9 +177,10 @@ toggle :: proc(ui: ^Ui, id: u32, x, cy: f32, text: string, v: ^bool) -> bool {
 		fill_circle(ui.c, (x + TW - 10) * ui.s, cy * ui.s, knob * ui.s, th.on_accent)
 	} else {
 		fill_rrect(ui.c, pill, TH / 2 * ui.s, it.hover ? th.ctrl_hover : th.ctrl)
-		fill_circle(ui.c, (x + 10) * ui.s, cy * ui.s, knob * ui.s, th.faint)
+		stroke_rrect(ui.c, pill, TH / 2 * ui.s, max(1, ui.s), th.faint)
+		fill_circle(ui.c, (x + 10) * ui.s, cy * ui.s, (knob - 1) * ui.s, th.sub)
 	}
-	label(ui, &ui.f.body, x + TW + 10, cy, text, th.text)
+	if len(text) > 0 do label(ui, &ui.f.body, x + TW + 10, cy, text, th.text)
 	return it.clicked
 }
 
@@ -190,19 +191,6 @@ dropdown :: proc(ui: ^Ui, id: u32, r: Rect, text: string) -> bool {
 	fill_rrect(ui.c, p, CTRL_RADIUS * ui.s, it.held ? th.ctrl_press : (it.hover ? th.ctrl_hover : th.ctrl))
 	label(ui, &ui.f.body, r.x + 12, r.y + r.h * 0.5, text, th.text, .Left, r.w - 44)
 	chevron_down(ui.c, (r.x + r.w - 18) * ui.s, (r.y + r.h * 0.5) * ui.s, 4 * ui.s, 1.4 * ui.s, th.sub)
-	return it.clicked
-}
-
-nav_card :: proc(ui: ^Ui, id: u32, r: Rect, title, detail: string) -> bool {
-	th := &ui.th
-	it := interact(ui, id, r)
-	p := S(ui, r)
-	fill_rrect(ui.c, p, CARD_RADIUS * ui.s, it.hover ? mix(th.card, th.ctrl_hover, 0.6) : th.card)
-	stroke_rrect(ui.c, p, CARD_RADIUS * ui.s, max(1, ui.s), th.card_line)
-	cy := r.y + r.h * 0.5
-	label(ui, &ui.f.body, r.x + 16, cy, title, th.text)
-	tw := text_width(ui.gc, &ui.f.body, title) / ui.s
-	label(ui, &ui.f.caption, r.x + 16 + tw + 10, cy, detail, th.faint)
 	return it.clicked
 }
 
@@ -272,10 +260,15 @@ list_popup :: proc(ui: ^Ui, id: u32, anchor: Rect, items: []string, sel: int, sc
 		ir := Rect{r.x + PAD, r.y + PAD + f32(i) * ITEM, r.w - 2 * PAD, ITEM}
 		it := interact(ui, id + u32(idx) + 1, ir)
 		if it.hover {
-			tint: f32 = it.held ? 0.05 : 0.08
+			tint: f32 = it.held ? 0.08 : 0.11
 			fill_rrect(ui.c, S(ui, rect_inset(ir, 1)), 3 * ui.s, mix(th.popup, th.text, tint))
 		}
-		label(ui, idx == sel ? &ui.f.strong : &ui.f.body, ir.x + 10, ir.y + ITEM * 0.5, items[idx], idx == sel ? th.text : th.sub, .Left, ir.w - 20)
+		label(ui, &ui.f.body, ir.x + 10, ir.y + ITEM * 0.5, items[idx], th.text, .Left, ir.w - 40)
+		if idx == sel {
+			cx, cy, k := (ir.x + ir.w - 18) * ui.s, (ir.y + ITEM * 0.5) * ui.s, 4 * ui.s
+			stroke_line(ui.c, cx - k, cy, cx - k * 0.35, cy + k * 0.65, 1.5 * ui.s, th.text)
+			stroke_line(ui.c, cx - k * 0.35, cy + k * 0.65, cx + k, cy - k * 0.7, 1.5 * ui.s, th.text)
+		}
 		if it.clicked { picked = idx; close = true }
 	}
 	return
