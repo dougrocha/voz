@@ -14,6 +14,7 @@ import "../config"
 @(private)
 hotkeys_register :: proc(app: ^App) {
 	app.notice_len = 0
+	for action in config.Hotkey_Action do win.UnregisterHotKey(app.hwnd, i32(action) + 1)
 	for hk, action in app.cfg.hotkeys {
 		vk := key_vk(hk.key)
 		if vk == 0 do continue

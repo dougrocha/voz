@@ -14,6 +14,7 @@ The window is drawn by voz itself (`ui/`), and it keeps no pixels around while h
 
 Click the tray icon to show or hide the window. Settings live in `voz.toml` (plain [TOML](https://toml.io), with a note on each value) in your OS's usual place: `%APPDATA%\voz\` on Windows (Roaming),
 `$XDG_CONFIG_HOME/voz/` or `~/.config/voz/` on Linux, `~/Library/Application Support/voz/` on macOS. An older `voz.ini` there is read once and carried over.
+Edits to `voz.toml` apply as soon as you save, while voz runs.
 
 **Start with Windows** is in the tray menu and off until you turn it on. It adds a `voz` entry to
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` that starts voz in the tray (`--tray`); turning it off removes the entry. Only
@@ -21,8 +22,7 @@ release builds made with `-define:VOZ_SHIP=true` (and without `-debug`) can do t
 debug builds and `odin test` show the item greyed out and never touch the registry.
 
 **Shortcut:** set a global key to toggle bypass under `[hotkeys]` in `voz.toml`, e.g. `toggle_bypass = "Ctrl+Shift+B"`
-(modifiers Ctrl, Shift, Alt, Super/Win; keys A-Z, 0-9, F1-F24, Space, PageUp, MediaPlayPause, ...). voz reads it on
-start; if another app already owns it, the status line says so.
+(modifiers Ctrl, Shift, Alt, Super/Win; keys A-Z, 0-9, F1-F24, Space, PageUp, MediaPlayPause, ...). If another app already owns it, the status line says so.
 
 For now, closing the voz window quits voz (`close_quits = true`) and voz opens the window on start
 (`start_minimized = false`). Set `close_quits = false` under `[app]` in `voz.toml` to keep voz running in the tray instead.

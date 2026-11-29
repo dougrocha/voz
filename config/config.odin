@@ -25,6 +25,7 @@ name_string :: proc "contextless" (n: ^Name) -> string { return string(n.buf[:n.
 
 name_set :: proc "contextless" (n: ^Name, s: string) {
 	n.len = u8(copy(n.buf[:], s))
+	for i in int(n.len) ..< NAME_MAX do n.buf[i] = 0 // so two Configs with the same names compare equal
 }
 
 // Match devices by name; IDs aren't stable across reboots. Empty = system default.
@@ -309,8 +310,9 @@ unquote :: proc(s: string, buf: []u8) -> (out: string, quoted: bool) {
 // Writes the whole config into buf. Returns bytes written, or -1 if buf is too small.
 config_format :: proc(c: ^Config, buf: []u8) -> int {
 	w := Writer{buf = buf, ok = true}
-	put(&w, "# voz settings. voz rewrites this file when a setting changes, so comments added here\n")
-	put(&w, "# aren't kept. Values out of range are clamped on load; delete a line to get its default.\n")
+	put(&w, "# voz settings. Saved edits apply while voz runs. Changing a setting in the app rewrites\n")
+	put(&w, "# this file, so comments added here aren't kept. Out-of-range values are clamped; a missing\n")
+	put(&w, "# line gets its default.\n")
 	for info, sec in SECS {
 		for i in 0 ..< info.count {
 			if sec != .Root {

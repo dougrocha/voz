@@ -41,21 +41,21 @@ config_path :: proc(out: ^Path) -> bool {
 // from the same folder: reads it and writes voz.toml, leaving voz.ini as it was. False if neither
 // can be read.
 config_load :: proc(path: ^Path, out: ^Config) -> bool {
-	if read_into(path, out) do return true
+	if config_read(path, out) do return true
 	old := path^
 	l := 0
 	for old[l] != 0 do l += 1
 	if l < 5 do return false
 	copy(old[l - 4:], win.L("ini")[:3]) // ".toml" -> ".ini"
 	old[l - 1] = 0
-	if !read_into(&old, out) do return false
+	if !config_read(&old, out) do return false
 	config_save(path, out)
 	return true
 }
 
-@(private)
-read_into :: proc(path: ^Path, out: ^Config) -> bool {
-	h := win.CreateFileW(win.wstring(&path[0]), win.GENERIC_READ, win.FILE_SHARE_READ, nil,
+// Applies the file at path onto out, with no migration. False if missing or unreadable.
+config_read :: proc(path: ^Path, out: ^Config) -> bool {
+	h := win.CreateFileW(win.wstring(&path[0]), win.GENERIC_READ, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE | win.FILE_SHARE_DELETE, nil,
 		win.OPEN_EXISTING, win.FILE_ATTRIBUTE_NORMAL, nil)
 	if h == win.INVALID_HANDLE_VALUE do return false
 	defer win.CloseHandle(h)

@@ -18,6 +18,7 @@ WM_APP_SHOW        :: win.WM_APP + 3
 @(private) TIMER_RETRY     :: 3
 @(private) TIMER_DEVCHANGE :: 4
 @(private) TIMER_HEALTH    :: 5
+@(private) TIMER_RELOAD    :: 6
 
 @(private) METER_MS     :: 33
 @(private) SAVE_MS      :: 1000 // debounce after the last edit
@@ -77,6 +78,10 @@ App :: struct {
 
 	cfg:       config.Config,
 	cfg_path:  config.Path,     // empty if %APPDATA% couldn't be resolved: never saves
+	cfg_disk:  config.Config,   // what voz.toml holds as far as voz knows: last read or written
+	watch_dir: config.Path,
+	watch_name: []u16,         // "voz.toml", into cfg_path
+	watch_handle: win.HANDLE,
 	devices:   audio.Device_List,
 	capture_names:  [audio.MAX_DEVICES + 1]string,
 	playback_names: [audio.MAX_DEVICES + 1]string,
@@ -130,8 +135,10 @@ ui_init :: proc(app: ^App, show: bool) -> bool {
 
 	app.taskbar_created = win.RegisterWindowMessageW("TaskbarCreated")
 	tray_add(app, wc.hIconSm)
+	app.cfg_disk = app.cfg
 	hotkeys_register(app)
 	autostart_apply(app)
+	reload_watch(app)
 
 	if !reconcile(app) do retry_arm(app)
 
@@ -266,6 +273,9 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 			render(app, false)
 		case TIMER_HEALTH:
 			check_stream(app)
+		case TIMER_RELOAD:
+			win.KillTimer(hwnd, TIMER_RELOAD)
+			reload_now(app)
 		}
 		return 0
 
@@ -291,6 +301,10 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 
 	case WM_APP_SHOW:
 		show_window(app, true)
+		return 0
+
+	case WM_APP_RELOAD:
+		win.SetTimer(hwnd, TIMER_RELOAD, RELOAD_MS, nil)
 		return 0
 
 	case win.WM_HOTKEY:
@@ -612,7 +626,7 @@ arm_save :: proc(app: ^App) {
 
 @(private)
 save_now :: proc(app: ^App) {
-	if app.save_pending && app.cfg_path[0] != 0 do config.config_save(&app.cfg_path, &app.cfg)
+	if app.save_pending && app.cfg_path[0] != 0 && config.config_save(&app.cfg_path, &app.cfg) do app.cfg_disk = app.cfg
 	app.save_pending = false
 }
 
