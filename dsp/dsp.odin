@@ -280,10 +280,33 @@ chain_suspend_ns :: proc "contextless" (ch: ^Chain) {
 	ch.gate.voice_mode = false // no VAD: fall back to the level gate
 }
 
+// Mute: a short ramp to silence and back, so push-to-talk doesn't click.
+MUTE_RAMP_MS :: 5
+
+// Returns false if the block went through untouched.
+@(private)
+mute_block :: proc "contextless" (ch: ^Chain, block: []f32) -> bool {
+	target: f32 = ch.mute ? 0 : 1
+	g := ch.mute_gain
+	if g == target {
+		if target == 1 do return false
+		for &s in block do s = 0
+		return true
+	}
+	step := ch.mute_step
+	for &s in block {
+		g = target > g ? min(g + step, target) : max(g - step, target)
+		s *= g
+	}
+	ch.mute_gain = g
+	return true
+}
+
 // Chain
 
 Chain :: struct {
 	bypass:      bool,
+	mute:        bool,
 	highpass_on: bool,
 	gate_on:     bool,
 	comp_on:     bool,
@@ -291,6 +314,8 @@ Chain :: struct {
 
 	input_gain:  f32, // linear, precomputed
 	output_gain: f32, // linear, precomputed
+	mute_gain:   f32, // ramps toward 0 (muted) or 1
+	mute_step:   f32, // per sample
 
 	highpass:    Biquad,
 	gate:        Gate,
@@ -330,6 +355,7 @@ chain_reset_state :: proc "contextless" (ch: ^Chain) {
 	ch.comp.env       = 0
 	ch.comp.gain      = db_to_lin(ch.comp.makeup_db)
 	ch.limiter.gain   = 1
+	ch.mute_gain      = ch.mute ? 0 : 1
 	ch.in_peak, ch.out_peak = 0, 0
 }
 
@@ -344,7 +370,7 @@ block_peak :: #force_inline proc "contextless" (block: []f32) -> f32 {
 chain_process :: proc "contextless" (ch: ^Chain, block: []f32) {
 	if ch.bypass {
 		ch.in_peak  = block_peak(block)
-		ch.out_peak = ch.in_peak
+		ch.out_peak = mute_block(ch, block) ? block_peak(block) : ch.in_peak
 		return
 	}
 
@@ -365,6 +391,7 @@ chain_process :: proc "contextless" (ch: ^Chain, block: []f32) {
 	og := ch.output_gain
 	for &s in block do s *= og
 	if ch.limiter_on do limiter_block(&ch.limiter, block)
+	mute_block(ch, block)
 	p = 0
 	for &s in block {
 		s = clamp(s, -1, 1)

@@ -3,6 +3,7 @@ package ui
 import "core:math"
 import "core:strconv"
 
+import "../config"
 import "../dsp"
 
 // The voz window contents. Portable: the platform layer feeds input + a model and presents
@@ -48,6 +49,11 @@ Panel :: struct {
 	vad:          f32,  // < 0: RNNoise not running
 	ns_suspended: bool, // overload guard tripped (shown until the user re-enables)
 	eq_sel:       int,  // EQ band the Advanced page reads out
+	// Shortcuts page: waiting for a key combination for capture_action. The host suspends the
+	// global shortcuts meanwhile and feeds keys through Ui.key / Ui.mods.
+	capturing:      bool,
+	capture_action: config.Hotkey_Action,
+	capture_refused: bool, // the last key needs a modifier
 }
 
 Panel_Model :: struct {
@@ -62,6 +68,16 @@ Panel_Model :: struct {
 	status:       string,
 	status_kind:  Status_Kind,
 	notice:       string, // shown in place of an Ok status
+	hotkeys:      [config.Hotkey_Action]config.Hotkey,
+	hotkey_taken: [config.Hotkey_Action]bool, // bound, but another app has it
+	muted:        bool, // the Mute switch
+	ptt:          bool, // push-to-talk is bound: output is muted unless talking
+	talking:      bool, // push-to-talk key held
+}
+
+// The output is silent: muted, or push-to-talk without the key held.
+panel_out_muted :: proc "contextless" (m: ^Panel_Model) -> bool {
+	return m.muted || (m.ptt && !m.talking)
 }
 
 Panel_Result :: struct {
@@ -70,6 +86,10 @@ Panel_Result :: struct {
 	playback: int,
 	minimize: bool,
 	close:    bool,
+	mute:     bool, // the Mute switch was flipped
+	hotkey_set: bool, // bind hotkey (unbound = clear) to hotkey_action
+	hotkey_action: config.Hotkey_Action,
+	hotkey:   config.Hotkey,
 }
 
 panel_init :: proc "contextless" (p: ^Panel) {
@@ -108,16 +128,30 @@ panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) 
 	case .Monitor:
 		res.params |= page_monitor(ui, p, m, RX, RW)
 	case .Shortcuts:
-		res.params |= page_shortcuts(ui, p, m, RX, RW)
+		page_shortcuts(ui, p, m, RX, RW, &res)
 	}
+	if p.page != .Shortcuts do p.capturing = false
 
-	// Status line. An overload suspension outranks "Running".
+	// Status line. An overload suspension outranks "Running", then mute.
 	sy: f32 = PANEL_H - 22
 	status, kind := m.status, m.status_kind
+	ptt_buf: [96]u8
 	if p.ns_suspended && kind == .Ok {
 		status, kind = "Noise suppression paused: CPU overloaded. Toggle it to retry.", .Warn
+	} else if m.muted && kind == .Ok {
+		status, kind = "Muted: nothing goes out.", .Warn
 	} else if len(m.notice) > 0 && kind == .Ok {
 		status, kind = m.notice, .Warn
+	} else if m.ptt && kind == .Ok {
+		if m.talking {
+			status = "Push-to-talk: talking."
+		} else {
+			hk_buf: [64]u8
+			n := copy(ptt_buf[:], "Push-to-talk: hold ")
+			n += copy(ptt_buf[n:], hotkey_text(m.hotkeys[.Push_To_Talk], hk_buf[:]))
+			n += copy(ptt_buf[n:], " to talk.")
+			status, kind = string(ptt_buf[:n]), .Warn
+		}
 	}
 	dot := kind == .Ok ? th.green : (kind == .Warn ? th.amber : th.red)
 	fill_circle(ui.c, (RX + 20) * ui.s, sy * ui.s, 4 * ui.s, dot)
@@ -170,6 +204,7 @@ title_bar :: proc(ui: ^Ui) -> (minimize, close: bool) {
 // Closes a popup / leaves Advanced. Returns false if there was nothing to close (Esc hides).
 panel_escape :: proc "contextless" (p: ^Panel) -> bool {
 	if p.popup != .None { p.popup = .None; return true }
+	if p.capturing { p.capturing = false; return true }
 	if p.page != .Main { p.page = .Main; return true }
 	return false
 }
@@ -292,6 +327,7 @@ meter :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (changed: bool) {
 	th := &ui.th
 	pr := m.params
 	if m.stats_new do meter_advance(p, m.stats, m.dt)
+	if panel_out_muted(m) do p.out_db = METER_DB_MIN // drop now instead of falling for seconds
 
 	cr := meter_card()
 	card(ui, cr)
@@ -337,7 +373,7 @@ meter :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (changed: bool) {
 	lg := cr.y + cr.h - 15
 	label(ui, &ui.f.small_strong, IN_X + BAR_W / 2, lg, "IN", th.sub, .Center)
 	label(ui, &ui.f.small, GR_X + GR_W / 2, lg, "GR", th.faint, .Center)
-	label(ui, &ui.f.small_strong, OUT_X + BAR_W / 2, lg, "OUT", th.sub, .Center)
+	label(ui, &ui.f.small_strong, OUT_X + BAR_W / 2, lg, "OUT", panel_out_muted(m) ? th.red : th.sub, .Center)
 	return
 }
 

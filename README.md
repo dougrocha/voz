@@ -21,8 +21,15 @@ Edits to `voz.toml` apply as soon as you save, while voz runs.
 release builds made with `-define:VOZ_SHIP=true` (and without `-debug`) can do this. Dev builds, `odin run`,
 debug builds and `odin test` show the item greyed out and never touch the registry.
 
-**Shortcut:** set a global key to toggle bypass under `[hotkeys]` in `voz.toml`, e.g. `toggle_bypass = "Ctrl+Shift+B"`
-(modifiers Ctrl, Shift, Alt, Super/Win; keys A-Z, 0-9, F1-F24, Space, PageUp, MediaPlayPause, ...). If another app already owns it, the status line says so.
+**Mute** is on the Shortcuts page and in the tray menu. It silences what voz sends out (the OUT meter goes dark) and
+always starts off: voz never comes back muted after a restart.
+
+**Shortcuts:** on the Shortcuts page, click a row and press the keys: Bypass, Mute, and Push to talk. Esc cancels,
+Backspace clears. Letters, digits and other typing keys need Ctrl, Alt or Win (Shift alone would type a capital);
+F-keys, media keys and Pause can be used alone. Nothing is bound until you choose. While **Push to talk** is set, the
+output stays muted except while you hold its key; the Mute switch wins over it. A shortcut another app already owns
+is marked on its row. They are saved under `[hotkeys]` in `voz.toml` (`toggle_bypass`, `toggle_mute`, `push_to_talk`,
+e.g. `"Ctrl+Shift+B"`; modifiers Ctrl, Shift, Alt, Super/Win; keys A-Z, 0-9, F1-F24, Space, PageUp, MediaPlayPause, ...).
 
 For now, closing the voz window quits voz (`close_quits = true`) and voz opens the window on start
 (`start_minimized = false`). Set `close_quits = false` under `[app]` in `voz.toml` to keep voz running in the tray instead.

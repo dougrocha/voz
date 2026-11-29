@@ -2,6 +2,8 @@ package ui
 
 import "core:math"
 
+import "../config"
+
 Theme :: struct {
 	dark:        bool,
 	bg:          Color,
@@ -84,6 +86,8 @@ Ui :: struct {
 	pressed:  bool, // went down this frame
 	released: bool, // went up this frame
 	wheel:    f32,  // notches, + = up
+	key:      config.Key,         // went down this frame (only sent while capturing a shortcut)
+	mods:     config.Hotkey_Mods, // held now
 
 	active:   u32,  // widget holding the mouse
 	blocked:  bool, // a popup owns input; base widgets don't react
@@ -101,7 +105,7 @@ ui_begin :: proc "contextless" (ui: ^Ui) {
 
 ui_end :: proc "contextless" (ui: ^Ui) {
 	if ui.released || !ui.down do ui.active = 0
-	ui.pressed, ui.released, ui.wheel = false, false, 0
+	ui.pressed, ui.released, ui.wheel, ui.key = false, false, 0, .None
 }
 
 Interaction :: struct { hover, held, clicked: bool }

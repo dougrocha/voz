@@ -47,6 +47,8 @@ Params :: struct {
 
 	limiter_on:         bool, // last stage: output never goes above the ceiling
 	limiter_ceiling_db: f32,
+
+	mute:               bool, // silence the output; set by the host on each publish, never saved
 }
 
 // Sensible starting point for a voice mic.
@@ -94,6 +96,8 @@ params_default :: proc "contextless" () -> Params {
 // Audio thread only, and only when params changed.
 chain_apply_params :: proc "contextless" (ch: ^Chain, p: ^Params, fs: f32) {
 	ch.bypass      = p.bypass
+	ch.mute        = p.mute
+	ch.mute_step   = 1 / (MUTE_RAMP_MS * 0.001 * fs)
 	ch.highpass_on = p.highpass_on
 	ch.gate_on     = p.gate_on
 	ch.comp_on     = p.comp_on

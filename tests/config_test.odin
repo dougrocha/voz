@@ -14,6 +14,8 @@ config_round_trip :: proc(t: ^testing.T) {
 	config.name_set(&a.devices.capture, "Microphone (USB Audio — Ünïcode)")
 	config.name_set(&a.devices.playback, "CABLE Input (VB-Audio Virtual Cable)")
 	a.hotkeys[.Toggle_Bypass] = {mods = {.Ctrl, .Shift}, key = .B}
+	a.hotkeys[.Toggle_Mute] = {mods = {.Super, .Alt}, key = .Num0}
+	a.hotkeys[.Push_To_Talk] = {mods = {}, key = .F13}
 	a.start_with_windows = true
 
 	buf: [config.MAX_FILE]u8

@@ -19,6 +19,7 @@ WM_APP_SHOW        :: win.WM_APP + 3
 @(private) TIMER_DEVCHANGE :: 4
 @(private) TIMER_HEALTH    :: 5
 @(private) TIMER_RELOAD    :: 6
+@(private) TIMER_PTT       :: 7
 
 @(private) METER_MS     :: 33
 @(private) SAVE_MS      :: 1000 // debounce after the last edit
@@ -27,6 +28,7 @@ WM_APP_SHOW        :: win.WM_APP + 3
 @(private) RETRY_MAX    :: 30   // fast tries, then RETRY_SLOW_MS until audio opens
 @(private) RETRY_SLOW_MS :: 30_000
 @(private) HEALTH_MS    :: 60_000 // off screen: the only way to notice a stream that stopped without telling us
+@(private) PTT_POLL_MS  :: 20     // key-up check, only while push-to-talk is held
 
 @(private) TRAY_ID :: 1
 @(private) ICON_ID :: 1 // resources.rc
@@ -35,6 +37,7 @@ WM_APP_SHOW        :: win.WM_APP + 3
 @(private) MENU_BYPASS :: 2
 @(private) MENU_QUIT   :: 3
 @(private) MENU_AUTOSTART :: 4
+@(private) MENU_MUTE   :: 5
 
 // Missing from core:sys/windows.
 @(private) NOTIFYICON_VERSION_4 :: 4
@@ -60,7 +63,7 @@ App :: struct {
 	hinst:     win.HINSTANCE,
 	hwnd:      win.HWND,
 	tray:      win.NOTIFYICONDATAW,
-	tip_bypass: bool,
+	tip_state: u8, // what the tray tooltip shows; see tray_state
 	dpi:       u32,
 	visible:   bool,
 	taskbar_created: u32, // re-add the tray icon when Explorer restarts
@@ -94,8 +97,12 @@ App :: struct {
 	retries_left: int,
 	retry_armed:  bool,
 	status_buf:   [96]u8,
-	notice_buf:   [96]u8, // a warning shown while audio is fine, e.g. a shortcut that is taken
+	notice_buf:   [128]u8, // a warning shown while audio is fine, e.g. a shortcut that is taken
 	notice_len:   int,
+	hotkey_taken: [config.Hotkey_Action]bool,
+	hotkeys_paused: bool, // unregistered while the panel captures a new shortcut
+	muted:        bool,   // the Mute switch. Not saved: voz never starts silent by surprise.
+	ptt_held:     bool,   // push-to-talk key down
 	status_len:   int,
 	status_kind:  Status_Kind,
 	ctx:       runtime.Context,
@@ -137,6 +144,8 @@ ui_init :: proc(app: ^App, show: bool) -> bool {
 	tray_add(app, wc.hIconSm)
 	app.cfg_disk = app.cfg
 	hotkeys_register(app)
+	publish(app) // before audio starts: push-to-talk starts muted
+	tray_tip(app)
 	autostart_apply(app)
 	reload_watch(app)
 
@@ -246,11 +255,29 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 			return 1
 		}
 
-	case win.WM_KEYDOWN:
-		if wp == win.VK_ESCAPE {
+	case win.WM_KEYDOWN, win.WM_SYSKEYDOWN, win.WM_KEYUP, win.WM_SYSKEYUP:
+		if app.panel.capturing {
+			key := vk_key(u32(wp))
+			down := msg == win.WM_KEYDOWN || msg == win.WM_SYSKEYDOWN
+			if !down && key != .Print_Screen do key = .None // Print Screen sends only a key up
+			ui.key, ui.mods = key, mods_held()
+			render(app, false)
+			return 0 // swallowed: Alt and F10 must not open the system menu
+		}
+		if msg == win.WM_KEYDOWN && wp == win.VK_ESCAPE {
 			if panel_escape(&app.panel) do render(app, false)
 			else do show_window(app, false)
 			return 0
+		}
+
+	case win.WM_SYSCHAR:
+		if app.panel.capturing do return 0 // no beep for Alt+letter
+
+	case win.WM_KILLFOCUS:
+		if app.panel.capturing {
+			app.panel.capturing = false
+			render(app, false)
+			capture_sync(app)
 		}
 
 	case win.WM_TIMER:
@@ -276,6 +303,8 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 		case TIMER_RELOAD:
 			win.KillTimer(hwnd, TIMER_RELOAD)
 			reload_now(app)
+		case TIMER_PTT:
+			ptt_poll(app)
 		}
 		return 0
 
@@ -374,6 +403,11 @@ render :: proc(app: ^App, meter_tick: bool) {
 		status = string(app.status_buf[:app.status_len]),
 		status_kind = app.status_kind,
 		notice = string(app.notice_buf[:app.notice_len]),
+		hotkeys = app.cfg.hotkeys,
+		hotkey_taken = app.hotkey_taken,
+		muted = app.muted,
+		ptt = ptt_mode(app),
+		talking = app.ptt_held,
 	}
 	m.capture, m.capture_sel = device_names(app, true)
 	m.playback, m.playback_sel = device_names(app, false)
@@ -396,6 +430,12 @@ render :: proc(app: ^App, meter_tick: bool) {
 	if res.minimize do show_window(app, false)
 	if res.close do win.PostMessageW(app.hwnd, win.WM_CLOSE, 0, 0)
 	if res.params do params_changed(app)
+	if res.mute do set_mute(app, !app.muted)
+	if res.hotkey_set {
+		config.hotkey_assign(&app.cfg.hotkeys, res.hotkey_action, res.hotkey)
+		arm_save(app)
+	}
+	capture_sync(app, res.hotkey_set)
 	if res.capture >= 0 || res.playback >= 0 {
 		if res.capture >= 0 do config.name_set(&app.cfg.devices.capture, res.capture == 0 ? "" : m.capture[res.capture])
 		if res.playback >= 0 do config.name_set(&app.cfg.devices.playback, res.playback == 0 ? "" : m.playback[res.playback])
@@ -495,6 +535,8 @@ show_window :: proc(app: ^App, show: bool) {
 		off_screen(app)
 		win.ShowWindow(app.hwnd, win.SW_HIDE)
 		app.panel.popup = .None
+		app.panel.capturing = false
+		capture_sync(app)
 	}
 }
 
@@ -592,9 +634,40 @@ reconcile_open :: proc(app: ^App) -> bool {
 
 @(private)
 params_changed :: proc(app: ^App) {
-	shared.exchange_publish(app.exchange, app.cfg.params)
+	publish(app)
 	tray_tip(app)
 	arm_save(app)
+}
+
+// Sends the params to the audio thread, with mute from the switch and push-to-talk.
+// Mute wins: holding push-to-talk doesn't unmute the Mute switch.
+@(private)
+publish :: proc(app: ^App) {
+	p := app.cfg.params
+	p.mute = app.muted || (ptt_mode(app) && !app.ptt_held)
+	shared.exchange_publish(app.exchange, p)
+}
+
+@(private)
+set_mute :: proc(app: ^App, on: bool) {
+	app.muted = on
+	publish(app)
+	tray_tip(app)
+	render(app, false)
+}
+
+// Shortcuts are unregistered while the panel captures one and registered again after, or
+// when a binding changed.
+@(private)
+capture_sync :: proc(app: ^App, changed := false) {
+	if app.panel.capturing {
+		if !app.hotkeys_paused do hotkeys_pause(app)
+	} else if app.hotkeys_paused || changed {
+		hotkeys_register(app)
+		publish(app)
+		tray_tip(app)
+		render(app, false)
+	}
 }
 
 @(private)
@@ -657,17 +730,34 @@ tray_add :: proc(app: ^App, icon: win.HICON) {
 
 @(private)
 tray_tip :: proc(app: ^App) {
-	if app.cfg.params.bypass == app.tip_bypass do return
+	if tray_state(app) == app.tip_state do return
 	tray_tip_text(app)
 	win.Shell_NotifyIconW(win.NIM_MODIFY, &app.tray)
 }
 
+// Bit 0 bypassed, 1 muted, 2 push-to-talk. A push-to-talk press doesn't change the tooltip.
+@(private)
+tray_state :: proc(app: ^App) -> u8 {
+	return u8(app.cfg.params.bypass) | u8(app.muted) << 1 | u8(ptt_mode(app)) << 2
+}
+
 @(private)
 tray_tip_text :: proc(app: ^App) {
-	app.tip_bypass = app.cfg.params.bypass
-	tip := app.tip_bypass ? "voz (bypassed)" : "voz"
-	n := utf16.encode_string(app.tray.szTip[:len(app.tray.szTip) - 1], tip)
-	app.tray.szTip[n] = 0
+	app.tip_state = tray_state(app)
+	PARTS :: [3]string{"bypassed", "muted", "push-to-talk"}
+	parts := PARTS
+	buf: [64]u8
+	n := copy(buf[:], "voz")
+	sep := " ("
+	for part, i in parts {
+		if app.tip_state & (1 << uint(i)) == 0 do continue
+		n += copy(buf[n:], sep)
+		n += copy(buf[n:], part)
+		sep = ", "
+	}
+	if app.tip_state != 0 do n += copy(buf[n:], ")")
+	w := utf16.encode_string(app.tray.szTip[:len(app.tray.szTip) - 1], string(buf[:n]))
+	app.tray.szTip[w] = 0
 }
 
 @(private)
@@ -676,6 +766,7 @@ tray_menu :: proc(app: ^App, x, y: i32) {
 	defer win.DestroyMenu(m)
 	shown := window_shown(app)
 	win.AppendMenuW(m, win.MF_STRING, MENU_SHOW, shown ? "Hide" : "Show")
+	win.AppendMenuW(m, win.MF_STRING | (app.muted ? win.MF_CHECKED : 0), MENU_MUTE, "Mute")
 	win.AppendMenuW(m, win.MF_STRING | (app.cfg.params.bypass ? win.MF_CHECKED : 0), MENU_BYPASS, "Bypass")
 	win.AppendMenuW(m, win.MF_SEPARATOR, 0, nil)
 	when config.AUTOSTART_ALLOWED {
@@ -693,6 +784,7 @@ tray_menu :: proc(app: ^App, x, y: i32) {
 	switch cmd {
 	case MENU_SHOW:   show_window(app, !shown)
 	case MENU_BYPASS: set_bypass(app, !app.cfg.params.bypass)
+	case MENU_MUTE:   set_mute(app, !app.muted)
 	case MENU_QUIT:   win.DestroyWindow(app.hwnd)
 	case MENU_AUTOSTART: set_autostart(app, !app.cfg.start_with_windows)
 	}
@@ -711,6 +803,8 @@ set_bypass :: proc(app: ^App, on: bool) {
 hotkey_action :: proc(app: ^App, action: config.Hotkey_Action) {
 	switch action {
 	case .Toggle_Bypass: set_bypass(app, !app.cfg.params.bypass)
+	case .Toggle_Mute:   set_mute(app, !app.muted)
+	case .Push_To_Talk:  ptt_press(app)
 	}
 }
 
