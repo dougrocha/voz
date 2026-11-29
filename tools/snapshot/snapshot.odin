@@ -37,6 +37,8 @@ main :: proc() {
 		{"monitor-warn-dark", true, .Main, .None, {-1, -1}, 2, false, false, false},
 		{"monitor-popup-dark", true, .Main, .Monitor, {420, 210}, 1, false, false, false},
 		{"bypass-hover-light", false, .Main, .None, {420, 22}, 0, false, false, false},
+		{"bypassed-dark", true, .Main, .None, {-1, -1}, 0, false, false, false},
+		{"link-hover-dark", true, .Main, .None, {300, 324}, 0, false, false, false},
 		{"shortcuts-empty-dark", true, .Shortcuts, .None, {-1, -1}, 0, false, false, false},
 		{"shortcuts-dark", true, .Shortcuts, .None, {400, 236}, 0, true, false, false},
 		{"shortcuts-light", false, .Shortcuts, .None, {-1, -1}, 0, true, false, false},
@@ -59,12 +61,13 @@ main :: proc() {
 		panel.page, panel.popup = shot.page, shot.popup
 
 		params := dsp.params_default()
+		params.bypass = shot.name == "bypassed-dark"
 		capture := []string{"Default", "Microphone (Yeti Stereo Microphone)", "Headset Microphone (Arctis 7)", "Line In (Realtek(R) Audio)"}
 		playback := []string{"VB-Cable (auto)", "CABLE Input (VB-Audio Virtual Cable)", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}
 		model := ui.Panel_Model{
 			params = &params, capture = capture, playback = playback,
 			capture_sel = 1, playback_sel = 0,
-			status = "Running, 48 kHz, 10 ms", status_kind = .Ok,
+			status = "Sending to VB-Cable", status_kind = .Ok,
 			muted = shot.muted,
 		}
 		if shot.shortcuts {

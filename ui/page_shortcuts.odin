@@ -70,10 +70,10 @@ page_shortcuts :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, res: ^P
 			text = hotkey_text({mods = ui.mods}, buf[:], true)
 			ink, line = th.accent, th.accent
 		case hk.key == .None:
-			text, ink = "Not set", th.faint
+			text, ink = "Not set", th.sub
 		case:
 			text = hotkey_text(hk, buf[:])
-			if taken do line = th.red
+			if taken do line = th.amber
 		}
 		// Always a key cap, so every row looks clickable; notes sit left of it.
 		kw := keycap(ui, RX + RW - 16, cy, text, ink, line)
@@ -81,7 +81,7 @@ page_shortcuts :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, res: ^P
 		switch {
 		case this && p.capture_refused: note, note_ink = ui.mods == {} ? "Add Ctrl, Alt or Win" : "Press a key", th.amber
 		case this:                     note = "Esc cancels, Backspace clears"
-		case taken:                    note, note_ink = "Taken by another app", th.red
+		case taken:                    note, note_ink = "Taken by another app", th.amber
 		}
 		if len(note) > 0 do label(ui, &ui.f.caption, RX + RW - 16 - kw - 12, cy, note, note_ink, .Right)
 		ry += ROW

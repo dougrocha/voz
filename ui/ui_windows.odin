@@ -680,7 +680,11 @@ reconcile_open :: proc(app: ^App) -> bool {
 	if ok {
 		config.name_set(&app.open_capture, cap_name)
 		config.name_set(&app.open_playback, audio.device_name(play))
-		status(app, "Running, 48 kHz, 10 ms", .Ok)
+		send_buf: [160]u8
+		pn := copy(send_buf[:], "Sending to ")
+		play_name := audio.device_name(play)
+		pn += copy(send_buf[pn:], audio.is_cable_input(play_name) ? "VB-Cable" : device_short(play_name))
+		status(app, string(send_buf[:pn]), .Ok)
 	} else {
 		app.open_capture.len, app.open_playback.len = 0, 0
 		status(app, "Couldn't open the audio devices.", .Error)

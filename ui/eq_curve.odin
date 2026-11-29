@@ -48,7 +48,12 @@ eq_graph :: proc(ui: ^Ui, r: Rect, pr: ^dsp.Params, sel: ^int) -> (changed: bool
 		x, y := freq_x(r, b.freq_hz), gain_y(r, b.gain_db)
 		it := interact(ui, u32(Ctl.EQ0) + u32(i), {x - NODE_R - 4, y - NODE_R - 4, 2 * NODE_R + 8, 2 * NODE_R + 8})
 		if it.hover || it.held do sel^ = i
-		if it.held {
+		// Double-click puts the band back to its default.
+		if it.hover && ui.double && reset_live != nil {
+			b = reset_defaults.eq[i]
+			ui.active = 0
+			changed = true
+		} else if it.held {
 			f := round_freq(x_freq(r, ui.mx))
 			g := clamp(math.round((0.5 - (ui.my - r.y) / r.h) * 2 * EQ_DB * 2) / 2, -EQ_DB, EQ_DB)
 			if f != b.freq_hz || g != b.gain_db { b.freq_hz, b.gain_db = f, g; changed = true }
@@ -71,13 +76,13 @@ eq_graph :: proc(ui: ^Ui, r: Rect, pr: ^dsp.Params, sel: ^int) -> (changed: bool
 	for f, i in ([?]f32{100, 1000, 10_000}) {
 		x := math.round(freq_x(r, f) * s)
 		fill_rect(ui.c, {x, p.y, 1, p.h}, major)
-		label(ui, &ui.f.small, x / s + 4, r.y + r.h - 9, DECADE_LABELS[i], th.faint)
+		label(ui, &ui.f.small, x / s + 4, r.y + r.h - 9, DECADE_LABELS[i], th.sub)
 	}
 	for db in ([?]f32{-6, 6}) do fill_rect(ui.c, {p.x, math.round(gain_y(r, db) * s), p.w, 1}, grid)
 	y0 := math.round(gain_y(r, 0) * s)
 	fill_rect(ui.c, {p.x, y0, p.w, 1}, major)
-	label(ui, &ui.f.small, r.x + 6, gain_y(r, 6) - 7, "+6", th.faint)
-	label(ui, &ui.f.small, r.x + 6, gain_y(r, -6) + 7, "-6", th.faint)
+	label(ui, &ui.f.small, r.x + 6, gain_y(r, 6) - 7, "+6", th.sub)
+	label(ui, &ui.f.small, r.x + 6, gain_y(r, -6) + 7, "−6", th.sub)
 
 	// The curve: one response sample per physical column, filled toward 0 dB, then stroked.
 	coefs: [dsp.EQ_BANDS + 1]dsp.Biquad_Coefs
