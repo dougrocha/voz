@@ -53,7 +53,7 @@ theme_make :: proc "contextless" (dark: bool) -> Theme {
 		ctrl = rgb(238, 239, 242), ctrl_hover = rgb(229, 230, 235), ctrl_press = rgb(221, 222, 228),
 		popup = rgb(255, 255, 255), popup_line = rgb(225, 227, 232),
 		text = rgb(22, 23, 26), sub = rgb(92, 97, 107), faint = rgb(142, 147, 156), disabled = rgb(184, 188, 196),
-		accent = rgb(26, 27, 30), accent_hover = rgb(56, 58, 64), on_accent = rgb(255, 255, 255),
+		accent = rgb(46, 47, 52), accent_hover = rgb(70, 72, 78), on_accent = rgb(255, 255, 255),
 		knob = rgb(255, 255, 255), track = rgb(222, 224, 229),
 		meter_bg = rgb(236, 237, 240),
 		green = rgb(24, 168, 102), red = rgb(220, 38, 38), amber = rgb(217, 138, 0),
@@ -86,6 +86,7 @@ Ui :: struct {
 	pressed:  bool, // went down this frame
 	released: bool, // went up this frame
 	wheel:    f32,  // notches, + = up
+	double:   bool, // this press is the second of a double-click
 	key:      config.Key,         // went down this frame (only sent while capturing a shortcut)
 	mods:     config.Hotkey_Mods, // held now
 
@@ -105,7 +106,7 @@ ui_begin :: proc "contextless" (ui: ^Ui) {
 
 ui_end :: proc "contextless" (ui: ^Ui) {
 	if ui.released || !ui.down do ui.active = 0
-	ui.pressed, ui.released, ui.wheel, ui.key = false, false, 0, .None
+	ui.pressed, ui.released, ui.wheel, ui.key, ui.double = false, false, 0, .None, false
 }
 
 Interaction :: struct { hover, held, clicked: bool }

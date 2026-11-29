@@ -68,6 +68,8 @@ App :: struct {
 	visible:   bool,
 	taskbar_created: u32, // re-add the tray icon when Explorer restarts
 	mouse_leave_armed: bool,
+	last_click:     time.Tick, // double-click detection
+	last_click_at:  [2]f32,
 
 	mem_dc:    win.HDC,
 	dib:       win.HBITMAP,
@@ -234,6 +236,11 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 		win.SetCapture(hwnd)
 		mouse_at(app, f32(win.GET_X_LPARAM(lp)), f32(win.GET_Y_LPARAM(lp)))
 		ui.down, ui.pressed = true, true
+		// A second press within 500 ms near the first is a double-click.
+		now := time.tick_now()
+		near := abs(ui.mx - app.last_click_at.x) < 4 && abs(ui.my - app.last_click_at.y) < 4
+		ui.double = near && app.last_click._nsec != 0 && time.tick_diff(app.last_click, now) < 500 * time.Millisecond
+		app.last_click, app.last_click_at = ui.double ? {} : now, {ui.mx, ui.my}
 		render(app, false)
 		return 0
 
@@ -480,7 +487,7 @@ render :: proc(app: ^App, meter_tick: bool) {
 @(private)
 monitor_names :: proc(app: ^App) -> (names: []string, sel: int) {
 	d := &app.devices
-	app.monitor_names[0] = "Default output"
+	app.monitor_names[0] = "Default"
 	n := 1
 	for &dev in d.playback[:d.playback_count] {
 		if audio.is_cable_input(audio.device_name(&dev)) do continue

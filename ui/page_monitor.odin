@@ -6,7 +6,7 @@ package ui
 Monitor_Model :: struct {
 	on:          ^bool,
 	volume_db:   ^f32,
-	devices:     []string, // [0] = "Default output"
+	devices:     []string, // [0] = "Default"
 	sel:         int,
 	status:      string,   // "" while off
 	status_kind: Status_Kind,
@@ -20,5 +20,5 @@ monitor_id :: #force_inline proc "contextless" (c: Monitor_Ctl) -> u32 { return 
 // The monitor device dropdown, third in the devices card; the popup anchors here too.
 @(private)
 monitor_anchor :: proc "contextless" (RX, RW: f32) -> Rect {
-	return {RX + 112, HEADER + 90, RW - 112 - 14, 32}
+	return {RX + 112, HEADER + 88, RW - 112 - 14, 32}
 }

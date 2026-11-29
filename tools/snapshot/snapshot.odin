@@ -83,7 +83,7 @@ main :: proc() {
 		mon_db := dsp.MONITOR_DB_DEFAULT
 		model.monitor = {
 			on = &mon_on, volume_db = &mon_db,
-			devices = []string{"Default output", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}, sel = 2,
+			devices = []string{"Default", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}, sel = 2,
 		}
 		switch shot.mon {
 		case 1: model.monitor.status = "On"
