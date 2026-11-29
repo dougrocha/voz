@@ -2,7 +2,7 @@ package ui
 
 import "../config"
 
-// Shortcuts page: the global shortcuts. Click a row, press a combination.
+// Settings page: the global shortcuts, then how voz starts and closes. Click a row, press a combination.
 
 @(private, rodata)
 ACTION_TEXT := [config.Hotkey_Action]string{
@@ -14,7 +14,7 @@ ACTION_TEXT := [config.Hotkey_Action]string{
 @(private)
 page_shortcuts :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, res: ^Panel_Result) {
 	th := &ui.th
-	if back_header(ui, u32(Ctl.Back), RX, HEADER + 16, "Shortcuts") do p.page = .Main
+	if back_header(ui, u32(Ctl.Back), RX, HEADER + 16, "Settings") do p.page = .Main
 
 	if p.capturing && ui.key != .None {
 		hk := config.Hotkey{mods = ui.mods, key = ui.key}
@@ -84,6 +84,21 @@ page_shortcuts :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, res: ^P
 		hint, hint_ink := "Esc cancels, Backspace clears", th.faint
 		if p.capture_refused do hint, hint_ink = "Add Ctrl, Alt or Win", th.sub
 		label(ui, &ui.f.caption, RX + 16, y, hint, hint_ink, .Left, RW - 32)
+	}
+
+	y = HEADER + 40 + rows_h + 12 + 36
+	card(ui, {RX, y, RW, 2 * ROW + 12})
+	fill_rect(ui.c, S(ui, {RX + 16, y + 6 + ROW, RW - 32, 1}), th.card_line)
+	cy := y + 6 + ROW / 2
+	tray := m.close_to_tray
+	if switch_row(ui, Ctl(u32(Ctl.Shortcuts_Base) + 2), RX, RW, cy, "Close to tray", &tray) do res.close_to_tray_flip = true
+	cy += ROW
+	if m.autostart_allowed {
+		auto := m.start_with_windows
+		if switch_row(ui, Ctl(u32(Ctl.Shortcuts_Base) + 3), RX, RW, cy, "Start with Windows", &auto) do res.autostart_flip = true
+	} else {
+		row_label(ui, RX, cy, "Start with Windows", false)
+		label(ui, &ui.f.caption, RX + RW - 16, cy, "Release builds", th.faint, .Right)
 	}
 }
 

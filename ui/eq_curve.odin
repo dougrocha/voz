@@ -86,7 +86,7 @@ eq_graph :: proc(ui: ^Ui, r: Rect, pr: ^dsp.Params, sel: ^int) -> (changed: bool
 	if pr.highpass_on { coefs[n] = dsp.coefs_highpass(FS, pr.highpass_hz, 0.7071); n += 1 }
 
 	top, bot := p.y + 2 * s, p.y + p.h - 2 * s
-	fill_col := with_alpha(th.accent, th.dark ? 0.16 : 0.14)
+	fill_col := with_alpha(th.accent, th.dark ? 0.08 : 0.07)
 	px, py: f32
 	for x := p.x; x < p.x + p.w; x += 1 {
 		f := x_freq(r, (x + 0.5) / s)
@@ -109,32 +109,40 @@ eq_graph :: proc(ui: ^Ui, r: Rect, pr: ^dsp.Params, sel: ^int) -> (changed: bool
 	return
 }
 
-// "2   Peak   3 kHz   +2.0 dB   Q 1.0" for the selected band.
+// The selected band as fixed columns, so nothing jumps while you drag: number, type, freq, gain, Q.
 eq_readout :: proc(ui: ^Ui, x, cy: f32, b: dsp.EQ_Band, index: int) {
 	th := &ui.th
-	buf: [96]u8
-	n := 0
 	num: [24]u8
-	n += copy(buf[n:], BAND_NUMS[index])
+	field: [32]u8
+	label(ui, &ui.f.caption, x, cy, BAND_NUMS[index], th.faint)
+	kind := "Off"
 	switch b.kind {
-	case .Peaking:    n += copy(buf[n:], "   Peak   ")
-	case .Low_Shelf:  n += copy(buf[n:], "   Low shelf   ")
-	case .High_Shelf: n += copy(buf[n:], "   High shelf   ")
-	case .Off:        n += copy(buf[n:], "   Off   ")
+	case .Peaking:    kind = "Peak"
+	case .Low_Shelf:  kind = "Low shelf"
+	case .High_Shelf: kind = "High shelf"
+	case .Off:
 	}
+	label(ui, &ui.f.caption, x + 20, cy, kind, th.text)
+
 	hz := b.freq_hz
+	n := 0
 	if hz >= 1000 {
-		n += copy(buf[n:], num_text(num[:], hz / 1000, math.mod(hz, 1000) != 0 ? 2 : 0))
-		n += copy(buf[n:], " kHz   ")
+		n += copy(field[n:], num_text(num[:], hz / 1000, math.mod(hz, 1000) != 0 ? 2 : 0))
+		n += copy(field[n:], " kHz")
 	} else {
-		n += copy(buf[n:], num_text(num[:], hz, 0))
-		n += copy(buf[n:], " Hz   ")
+		n += copy(field[n:], num_text(num[:], hz, 0))
+		n += copy(field[n:], " Hz")
 	}
-	if b.gain_db > 0 do n += copy(buf[n:], "+")
-	n += copy(buf[n:], num_text(num[:], b.gain_db, 1))
-	n += copy(buf[n:], b.kind == .Peaking ? " dB   Q " : " dB   slope ")
-	n += copy(buf[n:], num_text(num[:], b.q, b.kind == .Peaking ? 1 : 2))
-	label(ui, &ui.f.caption, x, cy, string(buf[:n]), th.sub)
+	label(ui, &ui.f.caption, x + 150, cy, string(field[:n]), th.text, .Right)
+
+	n = 0
+	if b.gain_db > 0 do n += copy(field[n:], "+")
+	n += copy(field[n:], num_text(num[:], b.gain_db, 1))
+	n += copy(field[n:], " dB")
+	label(ui, &ui.f.caption, x + 230, cy, string(field[:n]), th.text, .Right)
+
+	label(ui, &ui.f.caption, x + 262, cy, b.kind == .Peaking ? "Q" : "Slope", th.faint)
+	label(ui, &ui.f.caption, x + (b.kind == .Peaking ? 276 : 296), cy, num_text(num[:], b.q, b.kind == .Peaking ? 1 : 2), th.text)
 }
 
 // Position of f along the graph's log axis, 0..1.

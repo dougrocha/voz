@@ -165,20 +165,22 @@ slider :: proc(ui: ^Ui, id: u32, r: Rect, v: ^f32, lo, hi, step: f32, enabled :=
 
 toggle :: proc(ui: ^Ui, id: u32, x, cy: f32, text: string, v: ^bool) -> bool {
 	th := &ui.th
-	TW, TH :: 36, 20
+	TW, TH :: 32, 18
 	lw := len(text) > 0 ? 10 + text_width(ui.gc, &ui.f.body, text) / ui.s : 0
 	it := interact(ui, id, {x, cy - 16, TW + lw, 32})
 	if it.clicked do v^ = !v^
 
 	pill := S(ui, {x, cy - TH / 2, TW, TH})
-	knob: f32 = it.held ? 6.5 : 7
+	knob: f32 = it.held ? 5.5 : 6
 	if v^ {
-		fill_rrect(ui.c, pill, TH / 2 * ui.s, it.hover ? th.accent_hover : th.accent)
-		fill_circle(ui.c, (x + TW - 10) * ui.s, cy * ui.s, knob * ui.s, th.on_accent)
+		// A mid tone, so the meter stays the brightest thing on screen.
+		on_fill := th.dark ? rgb(128, 132, 141) : rgb(62, 64, 70)
+		fill_rrect(ui.c, pill, TH / 2 * ui.s, it.hover ? mix(on_fill, th.text, 0.15) : on_fill)
+		fill_circle(ui.c, (x + TW - 9) * ui.s, cy * ui.s, knob * ui.s, th.knob)
 	} else {
 		fill_rrect(ui.c, pill, TH / 2 * ui.s, it.hover ? th.ctrl_hover : th.ctrl)
 		stroke_rrect(ui.c, pill, TH / 2 * ui.s, max(1, ui.s), th.faint)
-		fill_circle(ui.c, (x + 10) * ui.s, cy * ui.s, (knob - 1) * ui.s, th.sub)
+		fill_circle(ui.c, (x + 9) * ui.s, cy * ui.s, (knob - 1) * ui.s, th.sub)
 	}
 	if len(text) > 0 do label(ui, &ui.f.body, x + TW + 10, cy, text, th.text)
 	return it.clicked

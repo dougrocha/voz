@@ -16,7 +16,7 @@ METER_DB_MIN :: f32(-60)
 CLIP_WARN_DB :: f32(-3)
 HEADER       :: 44
 
-Page :: enum u8 { Main, Advanced, Monitor, Shortcuts }
+Page :: enum u8 { Main, Advanced, Shortcuts }
 Popup :: enum u8 { None, Capture, Playback, Monitor }
 
 Ctl :: enum u32 {
@@ -33,7 +33,7 @@ Ctl :: enum u32 {
 	Gate_Release, Comp_Attack, Comp_Release,
 	Gate_Voice, Voice_Thresh,
 	Limiter_On, Limiter_Ceiling,
-	Monitor_Nav, Shortcuts_Nav,
+	Shortcuts_Nav,
 	Mute, Gate_Thresh, Comp_Thresh,
 	Popup_Items    = 1000, // + item index
 	Monitor_Base   = 2000, // page_monitor.odin: its own ids are Monitor_Base + n
@@ -75,6 +75,9 @@ Panel_Model :: struct {
 	muted:        bool, // the Mute switch
 	ptt:          bool, // push-to-talk is bound: output is muted unless talking
 	talking:      bool, // push-to-talk key held
+	close_to_tray:      bool, // closing the window keeps voz in the tray
+	start_with_windows: bool,
+	autostart_allowed:  bool, // release builds only
 }
 
 // The output is silent: muted, or push-to-talk without the key held.
@@ -94,6 +97,8 @@ Panel_Result :: struct {
 	hotkey_set: bool, // bind hotkey (unbound = clear) to hotkey_action
 	hotkey_action: config.Hotkey_Action,
 	hotkey:   config.Hotkey,
+	close_to_tray_flip: bool,
+	autostart_flip:     bool,
 }
 
 panel_init :: proc "contextless" (p: ^Panel) {
@@ -129,26 +134,37 @@ panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) 
 
 	switch p.page {
 	case .Main:
-		res.params |= page_main(ui, p, m, RX, RW, cap_anchor, play_anchor)
+		c, mon := page_main(ui, p, m, RX, RW, cap_anchor, play_anchor)
+		res.params |= c
+		res.monitor |= mon
 	case .Advanced:
 		res.params |= page_advanced(ui, p, m, RX, RW)
-	case .Monitor:
-		res.monitor |= page_monitor(ui, p, m, RX, RW)
 	case .Shortcuts:
 		page_shortcuts(ui, p, m, RX, RW, &res)
 	}
 	if p.page != .Shortcuts do p.capturing = false
 
 	// Status line. An overload suspension outranks "Running", then mute.
-	sy: f32 = PANEL_H - 22
+	sy: f32 = PANEL_H - 33 // on the meter card's bottom row
 	status, kind := m.status, m.status_kind
 	if p.ns_suspended && kind == .Ok {
 		status, kind = "Noise suppression paused: CPU overloaded. Toggle it to retry.", .Warn
 	} else if len(m.notice) > 0 && kind == .Ok {
 		status, kind = m.notice, .Warn
+	} else if m.monitor.on != nil && m.monitor.on^ && m.monitor.status_kind != .Ok && len(m.monitor.status) > 0 && kind == .Ok {
+		status, kind = m.monitor.status, m.monitor.status_kind
 	}
 	ink := kind == .Ok ? th.faint : (kind == .Warn ? th.amber : th.red)
-	label(ui, &ui.f.caption, RX, sy, status, ink, .Left, RW)
+	nav_w: f32 = 0
+	if p.page == .Main {
+		// The other pages, right aligned on the status row.
+		w_sc := nav_width(ui, "Settings")
+		w_ad := nav_width(ui, "Advanced")
+		nav_w = w_sc + w_ad
+		nav_link(ui, u32(Ctl.Advanced), RX + RW - nav_w + 12, sy, "Advanced", &p.page, .Advanced)
+		nav_link(ui, u32(Ctl.Shortcuts_Nav), RX + RW - w_sc + 12, sy, "Settings", &p.page, .Shortcuts)
+	}
+	label(ui, &ui.f.caption, RX, sy, status, ink, .Left, RW - nav_w - 8)
 
 	// Popup last: drawn on top, owns input while open.
 	if p.popup != .None {
@@ -181,7 +197,7 @@ panel_caption_hit :: proc "contextless" (x, y: f32) -> bool {
 // Bypass and Mute, left of the caption buttons.
 @(private)
 title_button_rect :: proc "contextless" (b: Title_Button) -> Rect {
-	W :: 76
+	W :: 70
 	x := caption_rect(.Minimize).x - 8 - W
 	if b == .Bypass do x -= W + 4
 	return {x, 9, W, HEADER - 18}
@@ -191,18 +207,16 @@ title_button_rect :: proc "contextless" (b: Title_Button) -> Rect {
 title_button :: proc(ui: ^Ui, id: u32, r: Rect, text: string, on: bool, on_col: Color) -> bool {
 	th := &ui.th
 	it := interact(ui, id, r)
-	ink: Color
-	fill: Color
+	// Outlined while off, solid while on.
 	switch {
 	case on:
-		fill, ink = with_alpha(on_col, th.dark ? 0.2 : 0.14), on_col
+		fill_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, it.hover ? mix(on_col, th.bg, 0.12) : on_col)
 	case it.hover:
-		fill, ink = th.ctrl_hover, th.text
+		fill_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, th.ctrl_hover)
 	case:
-		fill, ink = button_rest(th), th.text
+		stroke_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, max(1, ui.s), th.popup_line)
 	}
-	fill_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, fill)
-	if !th.dark && !on do stroke_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, max(1, ui.s), th.card_line)
+	ink := on ? (on_col == th.text ? th.on_accent : rgb(255, 255, 255)) : th.text
 	label(ui, &ui.f.body, r.x + r.w / 2, r.y + r.h / 2, text, ink, .Center)
 	return it.clicked
 }
@@ -225,10 +239,9 @@ title_bar :: proc(ui: ^Ui, m: ^Panel_Model) -> (minimize, close, bypass, mute: b
 		fill_rrect(ui.c, S(ui, {x, cy - h / 2, 3, h}), 1.5 * ui.s, th.accent)
 	}
 	label(ui, &ui.f.title, 40, cy, "voz", th.text)
-	bypass = title_button(ui, u32(Ctl.Bypass), title_button_rect(.Bypass), m.params.bypass ? "Bypassed" : "Bypass", m.params.bypass, th.amber)
-	// Push-to-talk shows here too: red while the key is up, since nothing goes out.
-	mute_text := m.muted ? "Muted" : (m.ptt ? "PTT" : "Mute")
-	mute = title_button(ui, u32(Ctl.Mute), title_button_rect(.Mute), mute_text, panel_out_muted(m), th.red)
+	bypass = title_button(ui, u32(Ctl.Bypass), title_button_rect(.Bypass), "Bypass", m.params.bypass, th.text)
+	// Red whenever nothing goes out: muted, or push-to-talk with the key up.
+	mute = title_button(ui, u32(Ctl.Mute), title_button_rect(.Mute), "Mute", panel_out_muted(m), th.red)
 	minimize = caption_button(ui, u32(Ctl.Minimize), caption_rect(.Minimize), .Minimize)
 	close    = caption_button(ui, u32(Ctl.Close), caption_rect(.Close), .Close)
 	return
@@ -243,24 +256,28 @@ panel_escape :: proc "contextless" (p: ^Panel) -> bool {
 }
 
 @(private)
-page_main :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, cap_anchor, play_anchor: Rect) -> bool {
+page_main :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, cap_anchor, play_anchor: Rect) -> (changed, mon: bool) {
 	th := &ui.th
 	pr := m.params
-	changed := false
+	mm := &m.monitor
 	y: f32 = HEADER
 
-	card(ui, {RX, y, RW, 92})
+	mon_anchor := monitor_anchor(RX, RW)
+	card(ui, {RX, y, RW, 132})
 	label(ui, &ui.f.body, RX + 16, cap_anchor.y + 16, "Microphone", th.text)
 	label(ui, &ui.f.body, RX + 16, play_anchor.y + 16, "Output", th.text)
-	if dropdown(ui, u32(Ctl.Capture), cap_anchor, m.capture[m.capture_sel]) { p.popup = .Capture; p.scroll = max(m.capture_sel - 3, 0) }
-	if dropdown(ui, u32(Ctl.Playback), play_anchor, m.playback[m.playback_sel]) { p.popup = .Playback; p.scroll = max(m.playback_sel - 3, 0) }
-	y += 92 + 8
+	label(ui, &ui.f.body, RX + 16, mon_anchor.y + 16, "Monitor", mm.on^ ? th.text : th.sub)
+	if dropdown(ui, u32(Ctl.Capture), cap_anchor, device_short(m.capture[m.capture_sel])) { p.popup = .Capture; p.scroll = max(m.capture_sel - 3, 0) }
+	if dropdown(ui, u32(Ctl.Playback), play_anchor, device_short(m.playback[m.playback_sel])) { p.popup = .Playback; p.scroll = max(m.playback_sel - 3, 0) }
+	if dropdown(ui, monitor_id(.Device), mon_anchor, device_short(mm.devices[mm.sel])) { p.popup = .Monitor; p.scroll = max(mm.sel - 3, 0) }
+	y += 132 + 8
 
-	// The chain in order, one row each: name, amount, switch.
-	ROW :: 44
+	// The chain in signal order, one row each: name, amount, switch. Last: hear yourself.
+	ROW :: 46
 	card(ui, {RX, y, RW, 6 * ROW})
 	for i in 1 ..< 6 do fill_rect(ui.c, S(ui, {RX + 16, y + f32(i) * ROW, RW - 32, 1}), th.card_line)
 	cy := y + ROW / 2
+	changed |= slider_row(ui, .Input_Gain, RX, RW, cy, "Input gain", &pr.input_gain_db, -24, 24, 0.5, " dB"); cy += ROW
 	if switch_row(ui, .NS_On, RX, RW, cy, "Noise suppression", &pr.ns_on) {
 		changed = true
 		if pr.ns_on do p.ns_suspended = false // re-enabling clears the overload notice
@@ -270,31 +287,38 @@ page_main :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, cap_anchor, 
 	changed |= row_slider(ui, .Gate_Thresh, RX, RW, cy, &pr.gate_thresh_db, METER_DB_MIN, 0, 1, " dB", pr.gate_on); cy += ROW
 	changed |= switch_row(ui, .Comp_On, RX, RW, cy, "Compressor", &pr.comp_on)
 	changed |= row_slider(ui, .Comp_Thresh, RX, RW, cy, &pr.comp_thresh_db, METER_DB_MIN, 0, 1, " dB", pr.comp_on); cy += ROW
-	changed |= slider_row(ui, .Makeup, RX, RW, cy, "Makeup", &pr.comp_makeup_db, 0, 24, 0.5, " dB", pr.comp_on); cy += ROW
-	changed |= slider_row(ui, .Input_Gain, RX, RW, cy, "Input gain", &pr.input_gain_db, -24, 24, 0.5, " dB"); cy += ROW
-	changed |= slider_row(ui, .Output_Gain, RX, RW, cy, "Output gain", &pr.output_gain_db, -24, 24, 0.5, " dB")
-	y += 6 * ROW + 6
-
-	x := RX
-	x += nav_link(ui, u32(Ctl.Advanced), x, y + 18, "Advanced", &p.page, .Advanced)
-	x += nav_link(ui, u32(Ctl.Monitor_Nav), x, y + 18, m.monitor.on != nil && m.monitor.on^ ? "Monitor on" : "Monitor", &p.page, .Monitor)
-	x += nav_link(ui, u32(Ctl.Shortcuts_Nav), x, y + 18, "Shortcuts", &p.page, .Shortcuts)
-	return changed
+	changed |= slider_row(ui, .Output_Gain, RX, RW, cy, "Output gain", &pr.output_gain_db, -24, 24, 0.5, " dB"); cy += ROW
+	mon |= switch_row(ui, Ctl(monitor_id(.On)), RX, RW, cy, "Hear yourself", mm.on)
+	mon |= row_slider(ui, Ctl(monitor_id(.Volume)), RX, RW, cy, mm.volume_db, dsp.MONITOR_DB_MIN, dsp.MONITOR_DB_MAX, 0.5, " dB", mm.on^)
+	return
 }
 
-// A text button that opens a page. Returns its width.
+// "Microphone (Yeti Stereo Microphone)" shows as "Yeti Stereo Microphone": Windows wraps the
+// device's own name in a generic one. Lists keep the full name.
 @(private)
-nav_link :: proc(ui: ^Ui, id: u32, x, cy: f32, text: string, page: ^Page, to: Page) -> f32 {
-	th := &ui.th
-	w := text_width(ui.gc, &ui.f.body, text) / ui.s + 24
-	r := Rect{x, cy - 15, w, 30}
-	it := interact(ui, id, r)
-	fill_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, it.held ? th.ctrl_press : (it.hover ? th.ctrl_hover : button_rest(th)))
-	if !th.dark do stroke_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, max(1, ui.s), th.card_line)
-	label(ui, &ui.f.body, x + 12, cy, text, th.text)
-	if it.clicked do page^ = to
-	return w + 6
+device_short :: proc "contextless" (name: string) -> string {
+	GENERIC :: [?]string{"Microphone", "Microphone Array", "Headset Microphone", "Speakers", "Headphones", "Headset", "Headset Earphone", "Line In", "Line", "Digital Audio"}
+	if len(name) < 4 || name[len(name) - 1] != ')' do return name
+	for g in GENERIC {
+		if len(name) > len(g) + 3 && name[:len(g)] == g && name[len(g):len(g) + 2] == " (" do return name[len(g) + 2:len(name) - 1]
+	}
+	return name
 }
+
+// A quiet text button that opens a page; x is its right edge minus 12.
+@(private)
+nav_link :: proc(ui: ^Ui, id: u32, x, cy: f32, text: string, page: ^Page, to: Page) {
+	th := &ui.th
+	w := nav_width(ui, text)
+	r := Rect{x - 12, cy - 14, w, 28}
+	it := interact(ui, id, r)
+	if it.hover do fill_rrect(ui.c, S(ui, r), CTRL_RADIUS * ui.s, it.held ? th.ctrl_press : th.ctrl_hover)
+	label(ui, &ui.f.body, x, cy, text, it.hover ? th.text : th.sub)
+	if it.clicked do page^ = to
+}
+
+@(private)
+nav_width :: proc(ui: ^Ui, text: string) -> f32 { return text_width(ui.gc, &ui.f.body, text) / ui.s + 24 }
 
 // Every settings row shares one grid: name at the left, then a slider, its value, and a switch
 // at the right edge. Rows without a switch leave that column empty so the values line up.
@@ -311,7 +335,7 @@ row_label :: proc(ui: ^Ui, RX, cy: f32, name: string, enabled := true) {
 @(private)
 switch_row :: proc(ui: ^Ui, id: Ctl, RX, RW, cy: f32, name: string, v: ^bool) -> bool {
 	row_label(ui, RX, cy, name)
-	return toggle(ui, u32(id), RX + RW - 16 - 36, cy, "", v)
+	return toggle(ui, u32(id), RX + RW - 16 - 32, cy, "", v)
 }
 
 @(private)
@@ -334,31 +358,34 @@ page_advanced :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool 
 	changed := false
 	if back_header(ui, u32(Ctl.Back), RX, HEADER + 16, "Advanced") do p.page = .Main
 
-	ROW     :: 28
-	GRAPH_H :: 100
+	ROW     :: 26
+	GRAPH_H :: 84
 	y: f32 = HEADER + 40
-	card(ui, {RX, y, RW, 44 + GRAPH_H + 38})
-	cy := y + 24
+	card(ui, {RX, y, RW, 40 + GRAPH_H + 34})
+	cy := y + 20
 	changed |= switch_row(ui, .Highpass_On, RX, RW, cy, "High-pass", &pr.highpass_on)
 	changed |= row_slider(ui, .Highpass_Hz, RX, RW, cy, &pr.highpass_hz, 20, 300, 5, " Hz", pr.highpass_on)
 
-	graph := Rect{RX + 12, y + 44, RW - 24, GRAPH_H}
+	graph := Rect{RX + 16, y + 40, RW - 32, GRAPH_H}
 	if pr.eq[p.eq_sel].kind == .Off do for b, i in pr.eq do if b.kind != .Off { p.eq_sel = i; break }
 	changed |= eq_graph(ui, graph, pr, &p.eq_sel)
-	ry := graph.y + graph.h + 19
+	ry := graph.y + graph.h + 17
 	eq_readout(ui, RX + 16, ry, pr.eq[p.eq_sel], p.eq_sel)
-	y += 44 + GRAPH_H + 38 + 8
+	y += 40 + GRAPH_H + 34 + 8
 
-	card(ui, {RX, y, RW, 7 * ROW + 12})
-	cy = y + 6 + ROW / 2
-	if switch_row(ui, .Gate_Voice, RX, RW, cy, "Gate on voice", &pr.gate_voice) {
+	// Gate, then compressor, then limiter, split by hairlines.
+	card(ui, {RX, y, RW, 8 * ROW + 8})
+	for i in ([2]f32{3, 7}) do fill_rect(ui.c, S(ui, {RX + 16, y + 4 + i * ROW, RW - 32, 1}), th.card_line)
+	cy = y + 4 + ROW / 2
+	if switch_row(ui, .Gate_Voice, RX, RW, cy, "Voice detection", &pr.gate_voice) {
 		changed = true
 		if pr.gate_voice do p.ns_suspended = false
 	}
 	cy += ROW
-	changed |= slider_row(ui, .Voice_Thresh, RX, RW, cy, "Confidence", &pr.gate_voice_thresh, 0.05, 0.95, 0.05, "%", pr.gate_on && pr.gate_voice, 100); cy += ROW
+	changed |= slider_row(ui, .Voice_Thresh, RX, RW, cy, "Strictness", &pr.gate_voice_thresh, 0.05, 0.95, 0.05, "%", pr.gate_on && pr.gate_voice, 100); cy += ROW
 	changed |= slider_row(ui, .Gate_Release, RX, RW, cy, "Gate release", &pr.gate_release_ms, 10, 1000, 10, " ms", pr.gate_on); cy += ROW
 	changed |= slider_row(ui, .Ratio, RX, RW, cy, "Ratio", &pr.comp_ratio, 1, 10, 0.1, ":1", pr.comp_on); cy += ROW
+	changed |= slider_row(ui, .Makeup, RX, RW, cy, "Makeup", &pr.comp_makeup_db, 0, 24, 0.5, " dB", pr.comp_on); cy += ROW
 	changed |= slider_row(ui, .Comp_Attack, RX, RW, cy, "Comp attack", &pr.comp_attack_ms, 0.5, 100, 0.5, " ms", pr.comp_on); cy += ROW
 	changed |= slider_row(ui, .Comp_Release, RX, RW, cy, "Comp release", &pr.comp_release_ms, 10, 1000, 10, " ms", pr.comp_on); cy += ROW
 	changed |= switch_row(ui, .Limiter_On, RX, RW, cy, "Limiter", &pr.limiter_on)
@@ -382,20 +409,19 @@ meter :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (changed: bool) {
 
 	cr := meter_card()
 	card(ui, cr)
-	label(ui, &ui.f.strong, cr.x + 14, cr.y + 18, "Level", th.text)
 
 	// Voice indicator for the voice gate: RNNoise thinks you're talking.
 	if p.vad >= 0 && pr.gate_voice && pr.gate_on {
 		talking := p.vad >= pr.gate_voice_thresh
 		rx := cr.x + cr.w - 14
-		label(ui, &ui.f.small_strong, rx, cr.y + 18, "VOICE", talking ? th.green : th.faint, .Right)
+		label(ui, &ui.f.small_strong, rx, cr.y + 16, "VOICE", talking ? th.green : th.faint, .Right)
 	}
 
-	top, bot := cr.y + 40, cr.y + cr.h - 30
+	top, bot := cr.y + 34, cr.y + cr.h - 30
 	ydb :: proc(top, bot, db: f32) -> f32 { return top + (bot - top) * clamp(db / METER_DB_MIN, 0, 1) }
-	IN_X :: f32(16 + 38); BAR_W :: f32(18)
-	GR_X :: IN_X + BAR_W + 8;  GR_W :: f32(6)
-	OUT_X :: GR_X + GR_W + 8
+	IN_X :: f32(16 + 38); BAR_W :: f32(17)
+	GR_X :: IN_X + BAR_W + 10; GR_W :: f32(6)
+	OUT_X :: GR_X + GR_W + 10
 	PILL_X :: OUT_X + BAR_W + 6
 
 	for db := f32(0); db >= METER_DB_MIN; db -= 10 {
@@ -421,7 +447,11 @@ meter :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (changed: bool) {
 
 	lg := cr.y + cr.h - 15
 	label(ui, &ui.f.small_strong, IN_X + BAR_W / 2, lg, "IN", th.sub, .Center)
-	label(ui, &ui.f.small_strong, OUT_X + BAR_W / 2, lg, "OUT", panel_out_muted(m) ? th.red : th.sub, .Center)
+	label(ui, &ui.f.small_strong, GR_X + GR_W / 2, lg, "GR", th.sub, .Center)
+	out_text, out_ink := "OUT", th.sub
+	if m.params.bypass do out_ink = th.text
+	if panel_out_muted(m) do out_text, out_ink = m.muted ? "OUT" : "PTT", th.red
+	label(ui, &ui.f.small_strong, OUT_X + BAR_W / 2, lg, out_text, out_ink, .Center)
 	return
 }
 

@@ -430,6 +430,9 @@ render :: proc(app: ^App, meter_tick: bool) {
 		status = string(app.monitor_buf[:app.monitor_len]), status_kind = app.monitor_kind,
 	}
 	m.monitor.devices, m.monitor.sel = monitor_names(app)
+	m.close_to_tray = !app.cfg.close_quits
+	m.start_with_windows = app.cfg.start_with_windows
+	m.autostart_allowed = config.AUTOSTART_ALLOWED
 	if meter_tick {
 		now := time.tick_now()
 		m.dt = f32(time.duration_seconds(time.tick_diff(app.last_tick, now)))
@@ -450,6 +453,8 @@ render :: proc(app: ^App, meter_tick: bool) {
 	if res.close do win.PostMessageW(app.hwnd, win.WM_CLOSE, 0, 0)
 	if res.params do params_changed(app)
 	if res.mute do set_mute(app, !app.muted)
+	if res.close_to_tray_flip { app.cfg.close_quits = !app.cfg.close_quits; arm_save(app); render(app, false) }
+	if res.autostart_flip { set_autostart(app, !app.cfg.start_with_windows); render(app, false) }
 	if res.hotkey_set {
 		config.hotkey_assign(&app.cfg.hotkeys, res.hotkey_action, res.hotkey)
 		arm_save(app)
