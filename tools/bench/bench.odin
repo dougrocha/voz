@@ -1,0 +1,308 @@
+package bench
+
+import "core:fmt"
+import "core:math"
+import "core:os"
+import "core:time"
+
+import "../../dsp"
+import "../../ui"
+
+// Timings for the DSP chain, the UI, glyphs and the startup pieces that run without audio devices.
+// `bench` prints them; `bench dump <file>` writes the chain's output for a fixed input, to compare
+// across builds with tools/cmpbin.
+
+FS    :: f32(dsp.SAMPLE_RATE)
+BLOCK :: 480
+
+Lcg :: struct { s: u32 }
+lcg_next :: proc(r: ^Lcg) -> f32 {
+	r.s = r.s * 1664525 + 1013904223
+	return f32(r.s >> 8) / f32(1 << 23) - 1
+}
+
+// Speech-like: a voiced tone plus noise in syllable bursts, with pauses, so the gate opens and
+// closes and the compressor and limiter both work.
+SIGNAL_BLOCKS :: 400
+signal: [SIGNAL_BLOCKS * BLOCK]f32
+
+signal_make :: proc() {
+	rng := Lcg{7}
+	for &s, i in signal {
+		t := f32(i) / FS
+		syll := math.sin(2 * math.PI * 3.1 * t)
+		env := max(syll, 0) * (math.mod(t, 2.0) < 1.4 ? 1 : 0)
+		loud: f32 = math.mod(t, 1.3) < 0.2 ? 1.6 : 0.5
+		s = env * loud * (0.6 * math.sin(2 * math.PI * 180 * t) + 0.25 * math.sin(2 * math.PI * 2400 * t) + 0.15 * lcg_next(&rng))
+		s += 0.002 * lcg_next(&rng)
+	}
+}
+
+Case :: struct {
+	name: string,
+	ns:   bool,
+	edit: proc(p: ^dsp.Params),
+}
+
+cases := []Case{
+	{"chain, RNNoise on", true, proc(p: ^dsp.Params) {}},
+	{"chain, RNNoise off", false, proc(p: ^dsp.Params) { p.ns_on = false }},
+	{"chain, RNNoise off, 4 EQ bands", false, proc(p: ^dsp.Params) { p.ns_on = false; p.eq[3] = {.Low_Shelf, 120, 0.8, 2} }},
+	{"gains, peaks and clamp only", false, proc(p: ^dsp.Params) { all_off(p) }},
+	{"+ high-pass", false, proc(p: ^dsp.Params) { all_off(p); p.highpass_on = true }},
+	{"+ gate", false, proc(p: ^dsp.Params) { all_off(p); p.gate_on = true }},
+	{"+ EQ (3 bands)", false, proc(p: ^dsp.Params) { d := dsp.params_default(); all_off(p); p.eq = d.eq }},
+	{"+ compressor", false, proc(p: ^dsp.Params) { all_off(p); p.comp_on = true }},
+	{"+ limiter", false, proc(p: ^dsp.Params) { all_off(p); p.limiter_on = true }},
+	{"bypass", false, proc(p: ^dsp.Params) { p.bypass = true }},
+}
+
+all_off :: proc(p: ^dsp.Params) {
+	p.ns_on, p.highpass_on, p.gate_on, p.comp_on, p.limiter_on = false, false, false, false, false
+	for &b in p.eq do b.kind = .Off
+}
+
+// One pass of the signal through a fresh chain. Returns the seconds spent in chain_process.
+chain_pass :: proc(c: Case, ns: ^dsp.Denoise_State, out: []f32) -> f64 {
+	p := dsp.params_default()
+	c.edit(&p)
+	ch: dsp.Chain
+	dsp.chain_init(&ch, &p, FS, c.ns ? ns : nil)
+	dsp.flush_denormals()
+	buf: [BLOCK]f32
+	total: time.Duration
+	for b in 0 ..< SIGNAL_BLOCKS {
+		copy(buf[:], signal[b * BLOCK:][:BLOCK])
+		t0 := time.tick_now()
+		dsp.chain_process(&ch, buf[:])
+		total += time.tick_since(t0)
+		if out != nil do copy(out[b * BLOCK:], buf[:])
+	}
+	return time.duration_seconds(total)
+}
+
+bench_dsp :: proc() {
+	fmt.println("DSP, per 480-frame block (10 ms of audio), best of 9 passes")
+	ns := dsp.rnnoise_create(nil)
+	defer dsp.rnnoise_destroy(ns)
+	for c in cases {
+		best := max(f64)
+		for _ in 0 ..< 9 do best = min(best, chain_pass(c, ns, nil))
+		us := best / SIGNAL_BLOCKS * 1e6
+		fmt.printf("  %-34s %8.3f us   %.4f%% of real time\n", c.name, us, us / 10_000 * 100)
+	}
+}
+
+dump :: proc(path: string) {
+	ns := dsp.rnnoise_create(nil)
+	out := make([]f32, len(cases) * len(signal))
+	for c, i in cases do chain_pass(c, ns, out[i * len(signal):][:len(signal)])
+	bytes := ([^]u8)(raw_data(out))[:len(out) * 4]
+	if err := os.write_entire_file(path, bytes); err != nil {
+		fmt.eprintln("couldn't write", path)
+		os.exit(1)
+	}
+	fmt.printf("wrote %d samples (%d cases) to %s\n", len(out), len(cases), path)
+}
+
+Stage :: struct {
+	canvas: ui.Canvas,
+	pixels: []u32,
+	gc:     ^ui.Glyph_Cache,
+	fonts:  ui.Fonts,
+	u:      ui.Ui,
+	panel:  ui.Panel,
+	params: dsp.Params,
+	model:  ui.Panel_Model,
+	mon_on: bool,
+	mon_db: f32,
+}
+
+CAPTURE  := []string{"Default", "Microphone (USB Audio Device — Yeti Stereo Microphone)", "Headset Microphone (Arctis 7)", "Line In (Realtek(R) Audio)"}
+PLAYBACK := []string{"VB-Cable (auto)", "CABLE Input (VB-Audio Virtual Cable)", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}
+MONITOR  := []string{"Default output", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}
+
+stage_make :: proc(st: ^Stage, scale: f32, dark: bool, page: ui.Page, popup: ui.Popup) {
+	w, h := i32(ui.PANEL_W * scale + 0.5), i32(ui.PANEL_H * scale + 0.5)
+	st.pixels = make([]u32, w * h)
+	st.canvas = {px = raw_data(st.pixels), w = w, h = h}
+	ui.canvas_full_clip(&st.canvas)
+	st.gc = new(ui.Glyph_Cache)
+	ui.fonts_init(&st.fonts, scale)
+	st.u = {c = &st.canvas, gc = st.gc, f = &st.fonts, th = ui.theme_make(dark), s = scale, mx = -1, my = -1}
+	ui.panel_init(&st.panel)
+	st.panel.page, st.panel.popup = page, popup
+	st.params = dsp.params_default()
+	st.mon_db = dsp.MONITOR_DB_DEFAULT
+	st.model = {
+		params = &st.params, capture = CAPTURE, playback = PLAYBACK, capture_sel = 1,
+		status = "Running, 48 kHz, 10 ms", status_kind = .Ok,
+	}
+	st.model.monitor = {on = &st.mon_on, volume_db = &st.mon_db, devices = MONITOR, sel = 2}
+}
+
+// Meter readings as speech would give them: different every tick.
+stats_moving :: proc(i: int) -> dsp.Chain_Stats {
+	a := abs(math.sin(f32(i) * 0.37))
+	return {in_peak = 0.02 + 0.5 * a, out_peak = 0.03 + 0.45 * a, gate_gain = 1, comp_gr_db = 9 * a, vad = 0.9}
+}
+
+full_frame :: proc(st: ^Stage) {
+	ui.canvas_full_clip(&st.canvas)
+	st.model.stats_new = false
+	ui.panel_frame(&st.u, &st.panel, &st.model)
+}
+
+// What the host does on a meter timer tick.
+meter_tick :: proc(st: ^Stage, stats: dsp.Chain_Stats) {
+	st.model.stats, st.model.stats_new, st.model.dt = stats, true, 1.0 / 30
+	st.canvas.clip = ui.panel_meter_clip(&st.u)
+	ui.panel_frame(&st.u, &st.panel, &st.model)
+}
+
+REPS :: 7
+
+bench_ui :: proc(scale: f32) {
+	fmt.printf("UI at %.0fx, best of %d runs\n", scale, REPS)
+	Shot :: struct { name: string, page: ui.Page, popup: ui.Popup }
+	shots := []Shot{
+		{"full frame, main", .Main, .None},
+		{"full frame, advanced", .Advanced, .None},
+		{"full frame, device popup", .Main, .Playback},
+		{"full frame, monitor", .Monitor, .None},
+		{"full frame, shortcuts", .Shortcuts, .None},
+	}
+	for shot in shots {
+		st: Stage
+		stage_make(&st, scale, true, shot.page, shot.popup)
+		for i in 0 ..< 40 do meter_tick(&st, stats_moving(i))
+		N :: 60
+		best := max(f64)
+		for _ in 0 ..< REPS {
+			t0 := time.tick_now()
+			for _ in 0 ..< N do full_frame(&st)
+			best = min(best, time.duration_microseconds(time.tick_since(t0)) / N)
+		}
+		fmt.printf("  %-34s %8.1f us\n", shot.name, best)
+	}
+
+	st: Stage
+	stage_make(&st, scale, true, .Main, .None)
+	full_frame(&st)
+	N :: 300
+	best := max(f64)
+	for _ in 0 ..< REPS {
+		t0 := time.tick_now()
+		for i in 0 ..< N do meter_tick(&st, stats_moving(i))
+		best = min(best, time.duration_microseconds(time.tick_since(t0)) / N)
+	}
+	fmt.printf("  %-34s %8.1f us\n", "meter tick, levels moving", best)
+
+	// Silence: the levels sit at the floor and nothing on the meter changes.
+	for i in 0 ..< 200 do meter_tick(&st, {gate_gain = 1, vad = 0.01})
+	best = max(f64)
+	for _ in 0 ..< REPS {
+		t0 := time.tick_now()
+		for _ in 0 ..< N do meter_tick(&st, {gate_gain = 1, vad = 0.01})
+		best = min(best, time.duration_microseconds(time.tick_since(t0)) / N)
+	}
+	fmt.printf("  %-34s %8.1f us\n", "meter tick, silence", best)
+}
+
+ASCII :: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+LABEL :: "Noise suppression"
+
+bench_glyphs :: proc(scale: f32) {
+	fmt.printf("Glyphs at %.0fx\n", scale)
+	st: Stage
+	stage_make(&st, scale, true, .Main, .None)
+	fonts := [?]^ui.Font{&st.fonts.body, &st.fonts.strong, &st.fonts.caption, &st.fonts.small, &st.fonts.small_strong, &st.fonts.title}
+
+	// Cold: every lookup rasterizes.
+	best := max(f64)
+	for _ in 0 ..< REPS {
+		ui.glyph_cache_reset(st.gc)
+		t0 := time.tick_now()
+		for f in fonts do ui.text_width(st.gc, f, ASCII)
+		best = min(best, time.duration_microseconds(time.tick_since(t0)) / f64(len(fonts) * len(ASCII)))
+	}
+	fmt.printf("  %-34s %8.2f us per glyph\n", "rasterize (cache miss)", best)
+
+	N :: 20_000
+	best = max(f64)
+	for _ in 0 ..< REPS {
+		t0 := time.tick_now()
+		w: f32
+		for _ in 0 ..< N do w += ui.text_width(st.gc, &st.fonts.body, LABEL)
+		best = min(best, f64(time.duration_nanoseconds(time.tick_since(t0))) / f64(N * len(LABEL)))
+	}
+	fmt.printf("  %-34s %8.2f ns per glyph\n", "measure (cache hit)", best)
+
+	best = max(f64)
+	for _ in 0 ..< REPS {
+		t0 := time.tick_now()
+		for _ in 0 ..< N do ui.draw_label(&st.canvas, st.gc, &st.fonts.body, 40 * scale, 100 * scale, LABEL, st.u.th.text)
+		best = min(best, f64(time.duration_nanoseconds(time.tick_since(t0))) / N)
+	}
+	fmt.printf("  %-34s %8.1f ns per 17-glyph label\n", "draw label (cache hit)", best)
+
+	// Cache behaviour over every page: glyphs rasterized on first sight, none after.
+	ui.glyph_cache_reset(st.gc)
+	pages := [?]ui.Page{.Main, .Advanced, .Monitor, .Shortcuts}
+	first, later: int
+	for pass in 0 ..< 3 {
+		for page in pages {
+			before := st.gc.count
+			st.panel.page = page
+			full_frame(&st)
+			if pass == 0 do first += st.gc.count - before
+			else do later += st.gc.count - before
+		}
+	}
+	rows := int(st.gc.shelf_y + st.gc.shelf_h)
+	fmt.printf("  all pages: %d glyphs rasterized on the first pass, %d on later passes; %d of %d slots, %d of %d atlas rows\n",
+		first, later, st.gc.count, ui.GLYPH_SLOTS, rows, ui.ATLAS)
+}
+
+bench_startup :: proc() {
+	fmt.println("Startup pieces (no window, no audio device)")
+	t0 := time.tick_now()
+	ns := dsp.rnnoise_create(nil)
+	fmt.printf("  %-34s %8.2f ms\n", "rnnoise_create", time.duration_milliseconds(time.tick_since(t0)))
+	dsp.rnnoise_destroy(ns)
+
+	t0 = time.tick_now()
+	_, _ = time.tsc_frequency(50 * time.Millisecond)
+	fmt.printf("  %-34s %8.2f ms\n", "tsc_frequency(50 ms)", time.duration_milliseconds(time.tick_since(t0)))
+
+	for scale in ([2]f32{1, 2}) {
+		best_fonts, best_frame := max(f64), max(f64)
+		for _ in 0 ..< REPS {
+			st: Stage
+			stage_make(&st, scale, true, .Main, .None)
+			t0 = time.tick_now()
+			ui.fonts_init(&st.fonts, scale)
+			best_fonts = min(best_fonts, time.duration_milliseconds(time.tick_since(t0)))
+			ui.glyph_cache_reset(st.gc)
+			t0 = time.tick_now()
+			full_frame(&st)
+			best_frame = min(best_frame, time.duration_milliseconds(time.tick_since(t0)))
+		}
+		fmt.printf("  fonts_init at %.0fx                   %8.3f ms\n", scale, best_fonts)
+		fmt.printf("  first frame at %.0fx (empty cache)    %8.3f ms\n", scale, best_frame)
+	}
+}
+
+main :: proc() {
+	signal_make()
+	if len(os.args) == 3 && os.args[1] == "dump" {
+		dump(os.args[2])
+		return
+	}
+	bench_dsp()
+	bench_ui(1)
+	bench_ui(2)
+	bench_glyphs(1)
+	bench_glyphs(2)
+	bench_startup()
+}
