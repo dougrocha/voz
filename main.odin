@@ -10,8 +10,8 @@ import "shared"
 import "ui"
 
 // All long-lived state is global and fixed-size. Nothing is heap allocated after init.
-// Meters and the param exchange live in the Link, shared with voz-ui.exe.
-g_link_local: shared.Link // used only if the shared mapping can't be created
+g_exchange: shared.Param_Exchange // UI → audio params
+g_meters:   shared.Meters         // audio → UI levels
 g_engine:   audio.Engine
 g_app:      ui.App
 
@@ -22,7 +22,7 @@ foreign kernel32 {
 }
 
 main :: proc() {
-	// One instance: a second launch just opens the first one's UI window.
+	// One instance: a second launch just brings the first one's window up.
 	CreateMutexW(nil, false, "Local\\voz.single-instance")
 	if win.GetLastError() == win.ERROR_ALREADY_EXISTS {
 		if h := win.FindWindowW("voz", nil); h != nil do win.PostMessageW(h, ui.WM_APP_SHOW, 0, 0)
@@ -32,14 +32,13 @@ main :: proc() {
 	g_app.cfg = config.config_default()
 	have_cfg := config.config_path(&g_app.cfg_path) && config.config_load(&g_app.cfg_path, &g_app.cfg)
 
-	link := shared.link_create()
-	if link == nil do link = &g_link_local
-	shared.link_init(link, g_app.cfg.params)
-	g_app.link     = link
+	shared.exchange_init(&g_exchange, g_app.cfg.params)
+	g_app.exchange = &g_exchange
+	g_app.meters   = &g_meters
 	g_app.engine   = &g_engine
 	g_engine.ui_notify = notify_device_lost
 
-	if !audio.engine_init(&g_engine, &link.exchange, &link.meters) {
+	if !audio.engine_init(&g_engine, &g_exchange, &g_meters) {
 		win.MessageBoxW(nil, "Couldn't initialize WASAPI.", "voz", win.MB_ICONERROR)
 		return
 	}
@@ -50,7 +49,7 @@ main :: proc() {
 		context.temp_allocator = mem.panic_allocator()
 	}
 
-	// First run (no config file) opens the UI so there's something to find.
+	// First run (no config file) shows the window so there's something to find.
 	if !ui.ui_init(&g_app, !have_cfg || !g_app.cfg.start_minimized) {
 		win.MessageBoxW(nil, "Couldn't create the window.", "voz", win.MB_ICONERROR)
 		return

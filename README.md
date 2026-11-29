@@ -3,11 +3,8 @@
 Tiny Windows mic processor: mic → high-pass → noise suppression → noise gate → EQ → compressor → VB-Cable.
 Apps (Discord, OBS, …) pick **CABLE Output** as their microphone.
 
-Two parts that ship in one folder, with no installer:
-
-- `voz.exe` (Odin): the audio engine. It lives in the tray, uses a few MB and does no work while idle.
-- `voz-ui\voz-ui.exe` (WinUI 3, source in `winui/`): the voz window. It runs only while it's open and
-  talks to `voz.exe` through shared memory.
+One `voz.exe` (Odin), no installer. It lives in the tray, uses a few MB and does no work while idle.
+The window is drawn by voz itself (`ui/`), and it keeps no pixels around while hidden.
 
 ## Use
 
@@ -15,7 +12,7 @@ Two parts that ship in one folder, with no installer:
 2. Run `voz.exe` (from PowerShell: `.\voz.exe`). It opens the voz window; output auto-selects "CABLE Input".
 3. In your apps, set the input device to **CABLE Output (VB-Audio Virtual Cable)**.
 
-Click the tray icon to open it again. Settings live in `%APPDATA%\voz\voz.ini`. To start with
+Click the tray icon to show or hide the window. Settings live in `%APPDATA%\voz\voz.ini`. To start with
 Windows, put a shortcut to `voz.exe` in `shell:startup`.
 
 For now, closing the voz window quits voz (`close_quits = true`) and voz opens the window on start
@@ -23,12 +20,11 @@ For now, closing the voz window quits voz (`close_quits = true`) and voz opens t
 
 ## Build
 
-Needs Visual Studio Build Tools ("Desktop development with C++": `cl.exe`, `link.exe`, `rc.exe`, Windows SDK),
-[Odin](https://github.com/odin-lang/Odin/releases) on `PATH`, and the .NET 10 SDK. From the repo:
+Needs Visual Studio Build Tools ("Desktop development with C++": `cl.exe`, `link.exe`, `rc.exe`, Windows SDK)
+and [Odin](https://github.com/odin-lang/Odin/releases) on `PATH`. From the repo:
 
 ```
 vendor\rnnoise\build_rnnoise.bat      (once: builds the noise suppression library)
-dotnet build winui -p:Platform=x64    (builds voz-ui\ next to voz.exe; again after C# changes)
 odin run . -out:voz.exe -o:speed -subsystem:windows -resource:ui/resources.rc
 ```
 
@@ -40,8 +36,9 @@ and newer). On older CPUs voz runs without it.
 
 Offline DSP/config tests (any OS, after `sh vendor/rnnoise/build_rnnoise.sh`): `odin test tests`
 
-The Odin-drawn panel in `ui/` is the future Linux UI (own rendering, veil later); it isn't built on Windows. To preview it off
-Windows (renders to PNG with stb_truetype; build the stb libs once with `$ODIN_ROOT/vendor/stb/src/build_stb.sh`):
+The panel in `ui/` is platform-neutral (software rendering into a pixel buffer); `ui/ui_windows.odin` hosts it
+on Windows with GDI glyphs. It's also the future Linux UI. To preview it off Windows (renders to PNG with
+stb_truetype; build the stb libs once with `$ODIN_ROOT/vendor/stb/src/build_stb.sh`):
 
 ```
 odin run tools/snapshot -o:speed -- <out_dir> <regular.ttf> <semibold.ttf> [scale]

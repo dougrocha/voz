@@ -304,30 +304,3 @@ ns_overload_suspends_until_reenabled :: proc(t: ^testing.T) {
 	p.ns_on = true;  dsp.chain_apply_params(&ch, &p, FS)
 	testing.expect(t, ch.ns_run && !ch.ns_suspended, "toggling it back on resumes")
 }
-
-// The header a foreign frontend (voz-ui.exe) checks before using its mirrors.
-@(test)
-link_header :: proc(t: ^testing.T) {
-	l: shared.Link
-	shared.link_init(&l, dsp.params_default())
-	testing.expect(t, l.magic == shared.LINK_MAGIC && l.version == shared.LINK_VERSION)
-	testing.expect(t, l.meters_size == 7 * size_of(u32), "voz-ui mirrors 7 u32 meters")
-	testing.expect(t, l.state.capture_sel == -1 && l.state.playback_sel == -1 && l.state.params == dsp.params_default())
-}
-
-// winui/CoreLink.cs mirrors these structs field for field. If this fails, update the C# mirror
-// (and LINK_VERSION), then the numbers here.
-@(test)
-link_layout_contract :: proc(t: ^testing.T) {
-	testing.expect_value(t, size_of(dsp.EQ_Band), 16)
-	testing.expect_value(t, size_of(dsp.Params), 144)
-	testing.expect_value(t, offset_of(dsp.Params, eq), 52)
-	testing.expect_value(t, offset_of(dsp.Params, comp_on), 116)
-	testing.expect_value(t, offset_of(dsp.Params, output_gain_db), 140)
-	testing.expect_value(t, size_of(shared.Link_State), 17068)
-	testing.expect_value(t, offset_of(shared.Link_State, status), 168)
-	testing.expect_value(t, size_of(shared.Link), 17584)
-	testing.expect_value(t, offset_of(shared.Link, core_hwnd), 32)
-	testing.expect_value(t, offset_of(shared.Link, seq), 40)
-	testing.expect_value(t, offset_of(shared.Link, state), 516)
-}
