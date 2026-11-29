@@ -59,6 +59,32 @@ config_default :: proc "contextless" () -> Config {
 	return {params = dsp.params_default(), monitor = {volume_db = dsp.MONITOR_DB_DEFAULT}, start_minimized = false, close_quits = true, start_with_windows = false} // debug defaults: window shows, close quits
 }
 
+// Applies voz.toml onto out (which should hold defaults). If there is none yet, migrates voz.ini
+// from the same folder: reads it and writes voz.toml, leaving voz.ini as it was. False if neither
+// can be read.
+config_load :: proc(path: ^Path, out: ^Config) -> bool {
+	if config_read(path, out) do return true
+	old := path^
+	l := 0
+	for old[l] != 0 do l += 1
+	if l < 5 do return false
+	old[l - 4], old[l - 3], old[l - 2], old[l - 1] = 'i', 'n', 'i', 0 // ".toml" -> ".ini"
+	if !config_read(&old, out) do return false
+	config_save(path, out)
+	return true
+}
+
+// path + ".tmp", which config_save writes and then renames; ok is false if it doesn't fit.
+@(private)
+path_tmp :: proc(path: ^Path) -> (tmp: Path, ok: bool) {
+	l := 0
+	for path[l] != 0 do l += 1
+	if l + 5 >= PATH_MAX do return
+	tmp = path^
+	tmp[l], tmp[l + 1], tmp[l + 2], tmp[l + 3], tmp[l + 4] = '.', 't', 'm', 'p', 0
+	return tmp, true
+}
+
 // Key table
 
 @(private) Kind :: enum u8 { Bool, F32, EQ_Kind, Name, Hotkey }
@@ -333,21 +359,17 @@ config_format :: proc(c: ^Config, buf: []u8) -> int {
 		for i in 0 ..< info.count {
 			if sec != .Root {
 				put(&w, "\n")
-				if i == 0 && len(info.note) > 0 { put(&w, "# "); put(&w, info.note); put(&w, "\n") }
-				put(&w, info.count > 1 ? "[[" : "[")
-				put(&w, info.name)
-				put(&w, info.count > 1 ? "]]\n" : "]\n")
+				if i == 0 && len(info.note) > 0 do put(&w, "# ", info.note, "\n")
+				put(&w, info.count > 1 ? "[[" : "[", info.name, info.count > 1 ? "]]\n" : "]\n")
 			}
 			for &key in KEYS {
 				if key.sec != sec do continue
 				start := w.n
-				put(&w, key.name)
-				put(&w, " = ")
+				put(&w, key.name, " = ")
 				value(&w, rawptr(uintptr(c) + key.offset + uintptr(i) * info.stride), key.kind)
 				if len(key.note) > 0 {
 					for w.ok && w.n - start < NOTE_COL do put(&w, " ")
-					put(&w, " # ")
-					put(&w, key.note)
+					put(&w, " # ", key.note)
 				}
 				put(&w, "\n")
 			}
@@ -359,10 +381,12 @@ config_format :: proc(c: ^Config, buf: []u8) -> int {
 @(private) Writer :: struct { buf: []u8, n: int, ok: bool }
 
 @(private)
-put :: proc(w: ^Writer, s: string) {
-	if w.n + len(s) > len(w.buf) { w.ok = false; return }
-	copy(w.buf[w.n:], s)
-	w.n += len(s)
+put :: proc(w: ^Writer, parts: ..string) {
+	for s in parts {
+		if w.n + len(s) > len(w.buf) { w.ok = false; return }
+		copy(w.buf[w.n:], s)
+		w.n += len(s)
+	}
 }
 
 @(private)
@@ -379,13 +403,9 @@ value :: proc(w: ^Writer, ptr: rawptr, kind: Kind) {
 		put(w, s)
 	case .Hotkey:
 		hk_buf: [64]u8
-		put(w, "\"")
-		put(w, hotkey_format((^Hotkey)(ptr)^, hk_buf[:]))
-		put(w, "\"")
+		put(w, "\"", hotkey_format((^Hotkey)(ptr)^, hk_buf[:]), "\"")
 	case .EQ_Kind:
-		put(w, "\"")
-		put(w, EQ_KIND_NAMES[(^dsp.EQ_Kind)(ptr)^])
-		put(w, "\"")
+		put(w, "\"", EQ_KIND_NAMES[(^dsp.EQ_Kind)(ptr)^], "\"")
 	case .Name:
 		hex := "0123456789ABCDEF"
 		put(w, "\"")

@@ -18,6 +18,7 @@ HEADER       :: 44
 
 Page :: enum u8 { Main, Advanced, Shortcuts }
 Popup :: enum u8 { None, Capture, Playback, Monitor }
+Status_Kind :: enum u8 { Ok, Warn, Error }
 
 // A meter handle and its main-page row, linked on hover.
 Link :: enum u8 { None, Gate, Comp }
@@ -147,10 +148,9 @@ panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) 
 	reset_live, reset_monitor = m.params, m.monitor.volume_db
 
 	ui.blocked = p.popup != .None
-	bypass, mute: bool
-	res.minimize, res.close, bypass, mute = title_bar(ui, m)
+	bypass: bool
+	res.minimize, res.close, bypass, res.mute = title_bar(ui, m)
 	if bypass { m.params.bypass = !m.params.bypass; res.params = true }
-	if mute do res.mute = true
 	// Rows are drawn after the meter, so their hover is worked out first.
 	p.link = .None
 	if p.page == .Main && p.popup == .None {
@@ -393,7 +393,7 @@ row_label :: proc(ui: ^Ui, RX, cy: f32, name: string, enabled := true) {
 @(private)
 switch_row :: proc(ui: ^Ui, id: Ctl, RX, RW, cy: f32, name: string, v: ^bool) -> bool {
 	row_label(ui, RX, cy, name)
-	return toggle(ui, u32(id), RX + RW - 16 - 32, cy, "", v)
+	return toggle(ui, u32(id), RX + RW - 16 - 32, cy, v)
 }
 
 @(private)
@@ -443,7 +443,7 @@ page_advanced :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool 
 	cy = dyn_y + 4 + HEAD / 2
 	section(ui, RX, cy, "Gate", pr.gate_on)
 	label(ui, &ui.f.caption, RX + RW - 16 - 32 - 10, cy, "Voice detection", th.sub, .Right)
-	if toggle(ui, u32(Ctl.Gate_Voice), RX + RW - 16 - 32, cy, "", &pr.gate_voice) {
+	if toggle(ui, u32(Ctl.Gate_Voice), RX + RW - 16 - 32, cy, &pr.gate_voice) {
 		changed = true
 		if pr.gate_voice do p.ns_suspended = false
 	}
@@ -623,7 +623,8 @@ meter_advance :: proc(p: ^Panel, s: dsp.Chain_Stats, dt: f32) {
 // Fixed-point text without strconv's forced '+' sign.
 num_text :: proc(buf: []u8, v: f32, decimals: int) -> string {
 	k := math.pow(f32(10), f32(decimals))
-	r := drop_negative_zero(math.round(v * k) / k)
+	r := math.round(v * k) / k
+	if r == 0 do r = 0 // no "-0"
 	s := strconv.write_float(buf, f64(r), 'f', decimals, 32)
 	if len(s) > 0 && s[0] == '+' do return s[1:]
 	// A real minus sign, not a hyphen.
@@ -633,11 +634,6 @@ num_text :: proc(buf: []u8, v: f32, decimals: int) -> string {
 		return string(buf[:n + 3])
 	}
 	return s
-}
-
-@(private)
-drop_negative_zero :: #force_inline proc "contextless" (v: f32) -> f32 {
-	return v == 0 ? 0 : v
 }
 
 @(private)

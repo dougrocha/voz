@@ -119,23 +119,6 @@ ring_open_drops_stale :: proc(t: ^testing.T) {
 }
 
 @(test)
-config_monitor_round_trip :: proc(t: ^testing.T) {
-	a := config.config_default()
-	testing.expect(t, !a.monitor.on, "monitoring defaults to off")
-	testing.expect(t, a.monitor.volume_db == dsp.MONITOR_DB_DEFAULT)
-	a.monitor.on = true
-	a.monitor.volume_db = -12.5
-	config.name_set(&a.monitor.device, "Headphones (Arctis 7 \"Game\")")
-
-	buf: [config.MAX_FILE]u8
-	n := config.config_format(&a, buf[:])
-	testing.expect(t, n > 0)
-	b := config.config_default()
-	config.config_parse(string(buf[:n]), &b)
-	testing.expectf(t, a == b, "round trip mismatch:\n%s", string(buf[:n]))
-}
-
-@(test)
 config_monitor_sanitize :: proc(t: ^testing.T) {
 	c := config.config_default()
 	config.config_parse("[monitor]\non = true\nvolume_db = 100\ndevice = \"Speakers\"\n", &c)

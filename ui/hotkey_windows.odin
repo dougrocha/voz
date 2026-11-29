@@ -105,48 +105,25 @@ vk_key :: proc(vk: u32) -> config.Key {
 // Windows virtual-key code, 0 for .None.
 key_vk :: proc(k: config.Key) -> u32 {
 	K :: config.Key
-	switch k {
-	case .None:                  return 0
-	case .A ..= .Z:              return 0x41 + u32(k) - u32(K.A)
-	case .Num0 ..= .Num9:        return 0x30 + u32(k) - u32(K.Num0)
-	case .F1 ..= .F24:           return 0x70 + u32(k) - u32(K.F1)
-	case .Numpad0 ..= .Numpad9:  return 0x60 + u32(k) - u32(K.Numpad0)
-	case .Space:            return 0x20
-	case .Tab:              return 0x09
-	case .Enter:            return 0x0D
-	case .Escape:           return 0x1B
-	case .Backspace:        return 0x08
-	case .Insert:           return 0x2D
-	case .Delete:           return 0x2E
-	case .Home:             return 0x24
-	case .End:              return 0x23
-	case .Page_Up:          return 0x21
-	case .Page_Down:        return 0x22
-	case .Left:             return 0x25
-	case .Up:               return 0x26
-	case .Right:            return 0x27
-	case .Down:             return 0x28
-	case .Pause:            return 0x13
-	case .Scroll_Lock:      return 0x91
-	case .Print_Screen:     return 0x2C
-	case .Minus:            return 0xBD
-	case .Equals:           return 0xBB
-	case .Comma:            return 0xBC
-	case .Period:           return 0xBE
-	case .Slash:            return 0xBF
-	case .Backslash:        return 0xDC
-	case .Semicolon:        return 0xBA
-	case .Quote:            return 0xDE
-	case .Left_Bracket:     return 0xDB
-	case .Right_Bracket:    return 0xDD
-	case .Grave:            return 0xC0
-	case .Media_Play_Pause: return 0xB3
-	case .Media_Next:       return 0xB0
-	case .Media_Prev:       return 0xB1
-	case .Media_Stop:       return 0xB2
-	case .Volume_Mute:      return 0xAD
-	case .Volume_Down:      return 0xAE
-	case .Volume_Up:        return 0xAF
+	#partial switch k {
+	case .A ..= .Z:             return 0x41 + u32(k) - u32(K.A)
+	case .Num0 ..= .Num9:       return 0x30 + u32(k) - u32(K.Num0)
+	case .F1 ..= .F24:          return 0x70 + u32(k) - u32(K.F1)
+	case .Numpad0 ..= .Numpad9: return 0x60 + u32(k) - u32(K.Numpad0)
 	}
-	return 0
+	return u32(KEY_VK[k])
+}
+
+// The keys outside those runs of consecutive codes.
+@(private, rodata)
+KEY_VK := #partial [config.Key]u8{
+	.Space = 0x20, .Tab = 0x09, .Enter = 0x0D, .Escape = 0x1B, .Backspace = 0x08,
+	.Insert = 0x2D, .Delete = 0x2E, .Home = 0x24, .End = 0x23, .Page_Up = 0x21, .Page_Down = 0x22,
+	.Left = 0x25, .Up = 0x26, .Right = 0x27, .Down = 0x28,
+	.Pause = 0x13, .Scroll_Lock = 0x91, .Print_Screen = 0x2C,
+	.Minus = 0xBD, .Equals = 0xBB, .Comma = 0xBC, .Period = 0xBE, .Slash = 0xBF,
+	.Backslash = 0xDC, .Semicolon = 0xBA, .Quote = 0xDE,
+	.Left_Bracket = 0xDB, .Right_Bracket = 0xDD, .Grave = 0xC0,
+	.Media_Play_Pause = 0xB3, .Media_Next = 0xB0, .Media_Prev = 0xB1, .Media_Stop = 0xB2,
+	.Volume_Mute = 0xAD, .Volume_Down = 0xAE, .Volume_Up = 0xAF,
 }

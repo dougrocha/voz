@@ -41,23 +41,14 @@ WM_APP_SHOW        :: win.WM_APP + 3
 
 // Missing from core:sys/windows.
 @(private) NOTIFYICON_VERSION_4 :: 4
-@(private) NIF_SHOWTIP          :: 0x80
 @(private) NIN_KEYSELECT        :: win.NIN_SELECT | 1
 @(private) DBT_DEVNODES_CHANGED :: 0x0007
 @(private) IDI_APPLICATION      :: 32512
 @(private) IDC_ARROW            :: 32512
 @(private) IDC_SIZENS           :: 32645
-@(private) HTCLIENT             :: 1
-@(private) HTCAPTION            :: 2
 @(private) DWMWA_USE_IMMERSIVE_DARK_MODE   :: 20
 @(private) DWMWA_WINDOW_CORNER_PREFERENCE  :: 33
 @(private) DWMWCP_ROUND                    :: 2
-
-foreign import user32 "system:User32.lib"
-@(private, default_calling_convention = "system")
-foreign user32 {
-	SetCursor :: proc(hCursor: win.HCURSOR) -> win.HCURSOR ---
-}
 
 App :: struct {
 	hinst:     win.HINSTANCE,
@@ -95,8 +86,7 @@ App :: struct {
 	monitor_names:  [audio.MAX_DEVICES + 1]string,
 	open_monitor:   config.Name, // the monitor device open right now, if any
 	monitor_losses: int,         // monitor streams that died since the user last acted; caps reopening
-	monitor_buf:    [320]u8,     // monitor page status line
-	monitor_len:    int,
+	monitor_text:   string,      // monitor page status line
 	monitor_kind:   Status_Kind,
 	engine:    ^audio.Engine,
 	exchange:  ^shared.Param_Exchange,
@@ -104,15 +94,15 @@ App :: struct {
 	save_pending: bool,
 	retries_left: int,
 	retry_armed:  bool,
-	status_buf:   [96]u8,
-	notice_buf:   [128]u8, // a warning shown while audio is fine, e.g. a shortcut that is taken
+	status:       string,
+	status_buf:   [160]u8, // backs status when it names a device
+	status_kind:  Status_Kind,
+	notice_buf:  [128]u8, // a warning shown while audio is fine, e.g. a shortcut that is taken
 	notice_len:   int,
 	hotkey_taken: [config.Hotkey_Action]bool,
 	hotkeys_paused: bool, // unregistered while the panel captures a new shortcut
 	muted:        bool,   // the Mute switch. Not saved: voz never starts silent by surprise.
 	ptt_held:     bool,   // push-to-talk key down
-	status_len:   int,
-	status_kind:  Status_Kind,
 	ctx:       runtime.Context,
 }
 
@@ -215,8 +205,8 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 	case win.WM_NCHITTEST:
 		pt := win.POINT{win.GET_X_LPARAM(lp), win.GET_Y_LPARAM(lp)}
 		win.ScreenToClient(hwnd, &pt)
-		if app.panel.popup == .None && panel_caption_hit(f32(pt.x) / ui.s, f32(pt.y) / ui.s) do return HTCAPTION
-		return HTCLIENT
+		if app.panel.popup == .None && panel_caption_hit(f32(pt.x) / ui.s, f32(pt.y) / ui.s) do return win.HTCAPTION
+		return win.HTCLIENT
 
 	case win.WM_MOUSEMOVE:
 		if !app.mouse_leave_armed {
@@ -264,8 +254,8 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 		return 0
 
 	case win.WM_SETCURSOR:
-		if win.LOWORD(lp) == HTCLIENT {
-			SetCursor(ui.cursor == .Resize_NS ? app.cursor_ns : app.cursor_arrow)
+		if win.LOWORD(lp) == win.HTCLIENT {
+			win.SetCursor(ui.cursor == .Resize_NS ? app.cursor_ns : app.cursor_arrow)
 			return 1
 		}
 
@@ -358,8 +348,11 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 		return 0
 
 	case win.WM_HOTKEY:
-		action := int(wp) - 1
-		if action >= 0 && action < len(config.Hotkey_Action) do hotkey_action(app, config.Hotkey_Action(action))
+		switch config.Hotkey_Action(wp - 1) { // registered as action + 1
+		case .Toggle_Bypass: set_bypass(app, !app.cfg.params.bypass)
+		case .Toggle_Mute:   set_mute(app, !app.muted)
+		case .Push_To_Talk:  ptt_press(app)
+		}
 		return 0
 
 	case win.WM_SETTINGCHANGE:
@@ -421,7 +414,7 @@ render :: proc(app: ^App, meter_tick: bool) {
 	if app.canvas.px == nil do return
 	m := Panel_Model{
 		params = &app.cfg.params,
-		status = string(app.status_buf[:app.status_len]),
+		status = app.status,
 		status_kind = app.status_kind,
 		notice = string(app.notice_buf[:app.notice_len]),
 		hotkeys = app.cfg.hotkeys,
@@ -430,13 +423,15 @@ render :: proc(app: ^App, meter_tick: bool) {
 		ptt = ptt_mode(app),
 		talking = app.ptt_held,
 	}
-	m.capture, m.capture_sel = device_names(app, true)
-	m.playback, m.playback_sel = device_names(app, false)
+	d := &app.devices
+	playback := d.playback[:d.playback_count]
+	m.capture, m.capture_sel = name_list(app.capture_names[:], "Default", d.capture[:d.capture_count], &app.cfg.devices.capture)
+	m.playback, m.playback_sel = name_list(app.playback_names[:], "VB-Cable (auto)", playback, &app.cfg.devices.playback)
 	m.monitor = {
 		on = &app.cfg.monitor.on, volume_db = &app.cfg.monitor.volume_db,
-		status = string(app.monitor_buf[:app.monitor_len]), status_kind = app.monitor_kind,
+		status = app.monitor_text, status_kind = app.monitor_kind,
 	}
-	m.monitor.devices, m.monitor.sel = monitor_names(app)
+	m.monitor.devices, m.monitor.sel = name_list(app.monitor_names[:], "Default", playback, &app.cfg.monitor.device, true)
 	m.close_to_tray = !app.cfg.close_quits
 	m.start_with_windows = app.cfg.start_with_windows
 	m.autostart_allowed = config.AUTOSTART_ALLOWED
@@ -483,39 +478,21 @@ render :: proc(app: ^App, meter_tick: bool) {
 	}
 }
 
-// Every output except VB-Cable inputs: monitoring into the cable would double the voice in calls.
+// A dropdown's items: first, then the device names, with the saved one selected (else first).
+// no_cable leaves out VB-Cable inputs: monitoring into the cable would double the voice in calls.
 @(private)
-monitor_names :: proc(app: ^App) -> (names: []string, sel: int) {
-	d := &app.devices
-	app.monitor_names[0] = "Default"
+name_list :: proc(buf: []string, first: string, devs: []audio.Device_Info, saved: ^config.Name, no_cable := false) -> (names: []string, sel: int) {
+	buf[0] = first
 	n := 1
-	for &dev in d.playback[:d.playback_count] {
-		if audio.is_cable_input(audio.device_name(&dev)) do continue
-		app.monitor_names[n] = audio.device_name(&dev)
+	for &dev in devs {
+		name := audio.device_name(&dev)
+		if no_cable && audio.is_cable_input(name) do continue
+		buf[n] = name
 		n += 1
 	}
-	names = app.monitor_names[:n]
-	saved := config.name_string(&app.cfg.monitor.device)
-	if len(saved) > 0 do for name, i in names[1:] do if name == saved do sel = i + 1
-	return
-}
-
-@(private)
-device_names :: proc(app: ^App, capture: bool) -> (names: []string, sel: int) {
-	d := &app.devices
-	saved: string
-	if capture {
-		app.capture_names[0] = "Default"
-		for &dev, i in d.capture[:d.capture_count] do app.capture_names[i + 1] = audio.device_name(&dev)
-		names = app.capture_names[:d.capture_count + 1]
-		saved = config.name_string(&app.cfg.devices.capture)
-	} else {
-		app.playback_names[0] = "VB-Cable (auto)"
-		for &dev, i in d.playback[:d.playback_count] do app.playback_names[i + 1] = audio.device_name(&dev)
-		names = app.playback_names[:d.playback_count + 1]
-		saved = config.name_string(&app.cfg.devices.playback)
-	}
-	if len(saved) > 0 do for n, i in names[1:] do if n == saved do sel = i + 1
+	names = buf[:n]
+	want := config.name_string(saved)
+	if len(want) > 0 do for name, i in names[1:] do if name == want do sel = i + 1
 	return
 }
 
@@ -654,42 +631,34 @@ reconcile :: proc(app: ^App) -> bool {
 @(private)
 reconcile_open :: proc(app: ^App) -> bool {
 	audio.engine_enumerate(app.engine, &app.devices)
-	play := playback_target(app)
+	play, cap := playback_target(app), capture_target(app)
+	problem := ""
 	if play == nil {
-		audio.engine_stop(app.engine)
-		app.open_capture.len, app.open_playback.len = 0, 0
-		saved := config.name_string(&app.cfg.devices.playback)
-		status(app, saved == "" ? "VB-Cable not found. Install it, or pick an output." : "Output device not connected.", .Error)
-		return false
-	}
-	cap := capture_target(app)
-	if cap == nil {
-		audio.engine_stop(app.engine)
-		app.open_capture.len, app.open_playback.len = 0, 0
-		status(app, "No microphone found.", .Error)
-		return false
-	}
-	cap_name := audio.device_name(cap)
-	if audio.engine_running(app.engine) &&
-	   config.name_string(&app.open_playback) == audio.device_name(play) &&
-	   config.name_string(&app.open_capture) == cap_name {
-		return true
-	}
-
-	ok := audio.engine_start(app.engine, &cap.id, &play.id, audio.DEFAULT_PERIOD_FRAMES)
-	if ok {
-		config.name_set(&app.open_capture, cap_name)
-		config.name_set(&app.open_playback, audio.device_name(play))
-		send_buf: [160]u8
-		pn := copy(send_buf[:], "Sending to ")
-		play_name := audio.device_name(play)
-		pn += copy(send_buf[pn:], audio.is_cable_input(play_name) ? "VB-Cable" : device_short(play_name))
-		status(app, string(send_buf[:pn]), .Ok)
+		problem = app.cfg.devices.playback.len == 0 ? "VB-Cable not found. Install it, or pick an output." : "Output device not connected."
+	} else if cap == nil {
+		problem = "No microphone found."
 	} else {
-		app.open_capture.len, app.open_playback.len = 0, 0
-		status(app, "Couldn't open the audio devices.", .Error)
+		if audio.engine_running(app.engine) &&
+		   config.name_string(&app.open_playback) == audio.device_name(play) &&
+		   config.name_string(&app.open_capture) == audio.device_name(cap) {
+			return true
+		}
+		if !audio.engine_start(app.engine, &cap.id, &play.id, audio.DEFAULT_PERIOD_FRAMES) do problem = "Couldn't open the audio devices."
 	}
-	return ok
+	if problem != "" {
+		audio.engine_stop(app.engine)
+		app.open_capture.len, app.open_playback.len = 0, 0
+		app.status, app.status_kind = problem, .Error
+		return false
+	}
+	config.name_set(&app.open_capture, audio.device_name(cap))
+	config.name_set(&app.open_playback, audio.device_name(play))
+	play_name := audio.device_name(play)
+	sent := audio.is_cable_input(play_name) ? "VB-Cable" : device_short(play_name)
+	pn := copy(app.status_buf[:], "Sending to ")
+	pn += copy(app.status_buf[pn:], sent)
+	app.status, app.status_kind = string(app.status_buf[:pn]), .Ok
+	return true
 }
 
 @(private) MONITOR_LOSS_MAX :: 3 // reopen after this many dead streams only once something changes
@@ -714,9 +683,9 @@ reconcile_monitor :: proc(app: ^App) {
 	if dev == nil {
 		audio.monitor_stop(e)
 		app.open_monitor.len = 0
-		monitor_status(app, len(why) > 0 ? .Warn : .Ok, why)
+		app.monitor_text, app.monitor_kind = why, len(why) > 0 ? .Warn : .Ok
 	} else {
-		monitor_status(app, .Ok, "On")
+		app.monitor_text, app.monitor_kind = "On", .Ok
 	}
 }
 
@@ -743,13 +712,6 @@ monitor_lost :: proc(app: ^App) {
 	audio.monitor_stop(app.engine)
 	app.open_monitor.len = 0
 	app.monitor_losses += 1
-}
-
-@(private)
-monitor_status :: proc(app: ^App, kind: Status_Kind, parts: ..string) {
-	n := 0
-	for s in parts do n += copy(app.monitor_buf[n:], s)
-	app.monitor_len, app.monitor_kind = n, kind
 }
 
 @(private)
@@ -812,12 +774,6 @@ check_stream :: proc(app: ^App) {
 }
 
 @(private)
-status :: proc(app: ^App, s: string, kind: Status_Kind) {
-	app.status_len = copy(app.status_buf[:], s)
-	app.status_kind = kind
-}
-
-@(private)
 arm_save :: proc(app: ^App) {
 	app.save_pending = true
 	win.SetTimer(app.hwnd, TIMER_SAVE, SAVE_MS, nil) // re-arming resets the countdown
@@ -845,7 +801,7 @@ tray_add :: proc(app: ^App, icon: win.HICON) {
 	t.cbSize           = size_of(win.NOTIFYICONDATAW)
 	t.hWnd             = app.hwnd
 	t.uID              = TRAY_ID
-	t.uFlags           = win.NIF_MESSAGE | win.NIF_ICON | win.NIF_TIP | NIF_SHOWTIP
+	t.uFlags           = win.NIF_MESSAGE | win.NIF_ICON | win.NIF_TIP | win.NIF_SHOWTIP
 	t.uCallbackMessage = WM_APP_TRAY
 	t.hIcon            = icon
 	t.uVersion         = NOTIFYICON_VERSION_4
@@ -870,8 +826,7 @@ tray_state :: proc(app: ^App) -> u8 {
 @(private)
 tray_tip_text :: proc(app: ^App) {
 	app.tip_state = tray_state(app)
-	PARTS :: [3]string{"bypassed", "muted", "push-to-talk"}
-	parts := PARTS
+	parts := [3]string{"bypassed", "muted", "push-to-talk"}
 	buf: [64]u8
 	n := copy(buf[:], "voz")
 	sep := " ("
@@ -921,17 +876,6 @@ set_bypass :: proc(app: ^App, on: bool) {
 	app.cfg.params.bypass = on
 	params_changed(app)
 	render(app, false)
-}
-
-// Hotkeys: bindings come from config (none by default); see hotkey_windows.odin.
-
-@(private)
-hotkey_action :: proc(app: ^App, action: config.Hotkey_Action) {
-	switch action {
-	case .Toggle_Bypass: set_bypass(app, !app.cfg.params.bypass)
-	case .Toggle_Mute:   set_mute(app, !app.muted)
-	case .Push_To_Talk:  ptt_press(app)
-	}
 }
 
 @(private)

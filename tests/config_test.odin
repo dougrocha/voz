@@ -9,6 +9,11 @@ import "../dsp"
 @(test)
 config_round_trip :: proc(t: ^testing.T) {
 	a := config.config_default()
+	testing.expect(t, !a.monitor.on, "monitoring defaults to off")
+	testing.expect(t, a.monitor.volume_db == dsp.MONITOR_DB_DEFAULT)
+	a.monitor.on = true
+	a.monitor.volume_db = -12.5
+	config.name_set(&a.monitor.device, "Headphones (Arctis 7 \"Game\")")
 	a.params.eq[3] = {.Low_Shelf, 120, 0.7, -3.25}
 	a.params.comp_ratio = 2.5
 	config.name_set(&a.devices.capture, "Microphone (USB Audio — Ünïcode)")
@@ -50,13 +55,6 @@ input_gain_db = not_a_number
 	testing.expect(t, c.params.eq[1].kind == d.eq[1].kind, "bad enum keeps value")
 	testing.expect(t, c.params.gate_thresh_db == -90)
 	testing.expect(t, c.params.input_gain_db == d.input_gain_db)
-}
-
-@(test)
-config_format_reports_overflow :: proc(t: ^testing.T) {
-	c := config.config_default()
-	small: [64]u8
-	testing.expect(t, config.config_format(&c, small[:]) == -1)
 }
 
 // Start with Windows is opt-in, and builds that tests or dev runs use can't register it at all.
@@ -149,6 +147,7 @@ config_writes_toml :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(out, "\nhz = 80 "), "numbers without a + sign")
 	testing.expect(t, strings.contains(out, `capture = "a\"b\\c\u0001"`), "strings escaped")
 	testing.expect(t, !strings.contains(out, "= +") && !strings.contains(out, "= -0 "), "no + signs or -0")
+	testing.expect(t, config.config_format(&c, buf[:64]) == -1, "reports a buffer that is too small")
 }
 
 @(test)
@@ -170,8 +169,10 @@ hotkeys_as_text :: proc(t: ^testing.T) {
 	testing.expect_value(t, config.hotkey_format({{.Alt, .Ctrl}, .Page_Up}, buf[:]), "Ctrl+Alt+PageUp")
 
 	c := config.config_default()
-	config.config_parse("[hotkeys]\ntoggle_bypass = \"Ctrl+Alt+M\"  # mute-ish\n", &c)
+	for bound in c.hotkeys do testing.expect(t, bound.key == .None, "nothing is bound by default")
+	config.config_parse("[hotkeys]\ntoggle_bypass = \"Ctrl+Alt+M\"  # mute-ish\npush_to_talk = \"F13\"\n", &c)
 	testing.expect(t, c.hotkeys[.Toggle_Bypass] == config.Hotkey{{.Ctrl, .Alt}, .M})
+	testing.expect(t, c.hotkeys[.Push_To_Talk] == config.Hotkey{{}, .F13})
 	config.config_parse("[hotkeys]\ntoggle_bypass = \"Ctrl+Bogus\"\n", &c)
 	testing.expect(t, c.hotkeys[.Toggle_Bypass].key == .M, "a bad shortcut keeps the old one")
 

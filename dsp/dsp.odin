@@ -66,19 +66,21 @@ coefs_peaking :: proc "contextless" (fs, f0, q, gain_db: f32) -> Biquad_Coefs {
 	return normalize(1 + alpha * A, -2 * cw, 1 - alpha * A, 1 + alpha / A, -2 * cw, 1 - alpha / A)
 }
 
-// slope: shelf steepness S (1 = steepest without overshoot).
-coefs_low_shelf :: proc "contextless" (fs, f0, slope, gain_db: f32) -> Biquad_Coefs {
+// slope: shelf steepness S (1 = steepest without overshoot). A high shelf is the low shelf
+// mirrored: cos(w0) and the two odd coefficients change sign.
+coefs_shelf :: proc "contextless" (fs, f0, slope, gain_db: f32, high: bool) -> Biquad_Coefs {
+	sign: f32 = high ? -1 : 1
 	A     := math.pow(f32(10), gain_db / 40)
 	w0    := 2 * math.PI * f0 / fs
-	cw    := math.cos(w0)
+	cw    := sign * math.cos(w0)
 	alpha := math.sin(w0) / 2 * math.sqrt((A + 1 / A) * (1 / slope - 1) + 2)
 	sA    := 2 * math.sqrt(A) * alpha
 	return normalize(
 		A * ((A + 1) - (A - 1) * cw + sA),
-		2 * A * ((A - 1) - (A + 1) * cw),
+		sign * 2 * A * ((A - 1) - (A + 1) * cw),
 		A * ((A + 1) - (A - 1) * cw - sA),
 		(A + 1) + (A - 1) * cw + sA,
-		-2 * ((A - 1) + (A + 1) * cw),
+		sign * -2 * ((A - 1) + (A + 1) * cw),
 		(A + 1) + (A - 1) * cw - sA,
 	)
 }
@@ -86,10 +88,10 @@ coefs_low_shelf :: proc "contextless" (fs, f0, slope, gain_db: f32) -> Biquad_Co
 // Coefficients for one EQ band; ok = false when the band is off.
 band_coefs :: proc "contextless" (fs: f32, b: EQ_Band) -> (c: Biquad_Coefs, ok: bool) {
 	switch b.kind {
-	case .Off:        return {}, false
+	case .Off:
 	case .Peaking:    return coefs_peaking(fs, b.freq_hz, b.q, b.gain_db), true
-	case .Low_Shelf:  return coefs_low_shelf(fs, b.freq_hz, b.q, b.gain_db), true
-	case .High_Shelf: return coefs_high_shelf(fs, b.freq_hz, b.q, b.gain_db), true
+	case .Low_Shelf:  return coefs_shelf(fs, b.freq_hz, b.q, b.gain_db, false), true
+	case .High_Shelf: return coefs_shelf(fs, b.freq_hz, b.q, b.gain_db, true), true
 	}
 	return {}, false
 }
@@ -102,22 +104,6 @@ biquad_db :: proc "contextless" (c: Biquad_Coefs, fs, f: f32) -> f32 {
 	num := (b0 + b1 + b2) * (b0 + b1 + b2) - 4 * (b0 * b1 + 4 * b0 * b2 + b1 * b2) * phi + 16 * b0 * b2 * phi * phi
 	den := (1 + a1 + a2) * (1 + a1 + a2) - 4 * (a1 + 4 * a2 + a1 * a2) * phi + 16 * a2 * phi * phi
 	return f32(10 * math.log10(max(num, 1e-20) / max(den, 1e-20)))
-}
-
-coefs_high_shelf :: proc "contextless" (fs, f0, slope, gain_db: f32) -> Biquad_Coefs {
-	A     := math.pow(f32(10), gain_db / 40)
-	w0    := 2 * math.PI * f0 / fs
-	cw    := math.cos(w0)
-	alpha := math.sin(w0) / 2 * math.sqrt((A + 1 / A) * (1 / slope - 1) + 2)
-	sA    := 2 * math.sqrt(A) * alpha
-	return normalize(
-		A * ((A + 1) + (A - 1) * cw + sA),
-		-2 * A * ((A - 1) + (A + 1) * cw),
-		A * ((A + 1) + (A - 1) * cw - sA),
-		(A + 1) - (A - 1) * cw + sA,
-		2 * ((A - 1) - (A + 1) * cw),
-		(A + 1) - (A - 1) * cw - sA,
-	)
 }
 
 biquad_block :: proc "contextless" (f: ^Biquad, block: []f32) {
@@ -342,7 +328,7 @@ Chain :: struct {
 }
 
 Chain_Stats :: struct {
-	in_peak, out_peak, gate_gain, comp_gr_db, limiter_gr_db: f32,
+	in_peak, out_peak, comp_gr_db, limiter_gr_db: f32,
 	vad:          f32,  // < 0 when RNNoise isn't running
 	ns_suspended: bool,
 }
@@ -404,7 +390,6 @@ chain_stats :: proc "contextless" (ch: ^Chain) -> Chain_Stats {
 	return {
 		in_peak    = ch.in_peak,
 		out_peak   = ch.out_peak,
-		gate_gain    = ch.gate_on ? ch.gate.gain : 1,
 		comp_gr_db   = ch.comp_on ? ch.comp.gr_db : 0,
 		limiter_gr_db = ch.limiter_on ? ch.limiter.gr_db : 0,
 		vad          = ch.ns_run ? ch.vad : -1,

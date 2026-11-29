@@ -195,11 +195,6 @@ chevron_down :: proc "contextless" (c: ^Canvas, cx, cy, size, width: f32, col: C
 	stroke_line(c, cx, cy + size * 0.5, cx + size, cy - size * 0.5, width, col)
 }
 
-chevron_right :: proc "contextless" (c: ^Canvas, cx, cy, size, width: f32, col: Color) {
-	stroke_line(c, cx - size * 0.5, cy - size, cx + size * 0.5, cy, width, col)
-	stroke_line(c, cx + size * 0.5, cy, cx - size * 0.5, cy + size, width, col)
-}
-
 chevron_left :: proc "contextless" (c: ^Canvas, cx, cy, size, width: f32, col: Color) {
 	stroke_line(c, cx + size * 0.5, cy - size, cx - size * 0.5, cy, width, col)
 	stroke_line(c, cx - size * 0.5, cy, cx + size * 0.5, cy + size, width, col)

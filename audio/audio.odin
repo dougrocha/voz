@@ -89,32 +89,39 @@ engine_enumerate :: proc(e: ^Engine, out: ^Device_List) -> bool {
 	return ma.context_enumerate_devices(&e.ctx, enum_callback, out) == .SUCCESS
 }
 
-// nil ids select the system defaults. period_frames is clamped to MAX_BLOCK.
-engine_start :: proc(e: ^Engine, capture, playback: ^ma.device_id, period_frames: u32) -> bool {
-	engine_stop(e)
-
-	cfg := ma.device_config_init(.duplex)
+// What the duplex and monitor devices share: mono f32 playback at 48 kHz in shared mode.
+@(private)
+device_config :: proc(e: ^Engine, kind: ma.device_type, playback: ^ma.device_id, period_frames: u32, callback: ma.device_data_proc) -> ma.device_config {
+	cfg := ma.device_config_init(kind)
 	cfg.sampleRate                = dsp.SAMPLE_RATE
-	e.period_frames               = clamp(period_frames, 64, dsp.MAX_BLOCK)
-	cfg.periodSizeInFrames        = e.period_frames
+	cfg.periodSizeInFrames        = period_frames
 	cfg.performanceProfile        = .low_latency
 	cfg.noPreSilencedOutputBuffer = true
-	cfg.noClip                    = true // the chain already clamps
-	cfg.dataCallback              = data_callback
+	cfg.noClip                    = true // the chain already clamps; the monitor adds at most +6 dB after the limiter
+	cfg.dataCallback              = callback
 	cfg.notificationCallback      = notification_callback
 	cfg.pUserData                 = e
-	cfg.capture.pDeviceID         = capture
-	cfg.capture.format            = .f32
-	cfg.capture.channels          = 1
-	cfg.capture.shareMode         = .shared
 	cfg.playback.pDeviceID        = playback
 	cfg.playback.format           = .f32
-	cfg.playback.channels         = 1
+	cfg.playback.channels         = 1 // miniaudio copies mono to every device channel
 	cfg.playback.shareMode        = .shared
 	cfg.wasapi.usage              = .pro_audio // MMCSS "Pro Audio" on the callback thread
 	// No auto rerouting: miniaudio would stop/restart the device from a COM thread behind our
 	// back. The UI resolves "default" to an explicit device and reconciles on device changes.
 	cfg.wasapi.noAutoStreamRouting = true
+	return cfg
+}
+
+// nil ids select the system defaults. period_frames is clamped to MAX_BLOCK.
+engine_start :: proc(e: ^Engine, capture, playback: ^ma.device_id, period_frames: u32) -> bool {
+	engine_stop(e)
+
+	e.period_frames = clamp(period_frames, 64, dsp.MAX_BLOCK)
+	cfg := device_config(e, .duplex, playback, e.period_frames, data_callback)
+	cfg.capture.pDeviceID = capture
+	cfg.capture.format    = .f32
+	cfg.capture.channels  = 1
+	cfg.capture.shareMode = .shared
 
 	if ma.device_init(&e.ctx, &cfg, &e.device) != .SUCCESS do return false
 	e.has_dev = true
@@ -177,14 +184,15 @@ data_callback :: proc "c" (dev: ^ma.device, output, input: rawptr, frames: u32) 
 	if shared.ring_active(&e.mon.ring) do shared.ring_write(&e.mon.ring, out)
 }
 
-// Runs on a miniaudio thread. miniaudio has no "lost" notification: an unrequested
-// `stopped` means the device went away (unplugged, disabled, format changed).
+// Runs on a miniaudio thread, for either device. miniaudio has no "lost" notification: an
+// unrequested `stopped` means the device went away (unplugged, disabled, format changed).
 @(private)
 notification_callback :: proc "c" (n: ^ma.device_notification) {
 	if n.type != .stopped do return
 	e := (^Engine)(n.pDevice.pUserData)
+	state := n.pDevice == &e.mon.device ? &e.mon.state : &e.state
 	_, lost := intrinsics.atomic_compare_exchange_strong_explicit(
-		&e.state, Engine_State.Running, Engine_State.Device_Lost, .Acq_Rel, .Acquire)
+		state, Engine_State.Running, Engine_State.Device_Lost, .Acq_Rel, .Acquire)
 	if lost && e.ui_notify != nil do e.ui_notify()
 }
 

@@ -24,6 +24,5 @@ foreign rnnoise {
 	rnnoise_create        :: proc(model: rawptr) -> ^Denoise_State ---
 	rnnoise_destroy       :: proc(st: ^Denoise_State) ---
 	rnnoise_init          :: proc(st: ^Denoise_State, model: rawptr) -> i32 ---
-	rnnoise_get_frame_size :: proc() -> i32 ---
 	rnnoise_process_frame :: proc(st: ^Denoise_State, out, input: [^]f32) -> f32 ---
 }

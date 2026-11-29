@@ -38,22 +38,6 @@ config_path :: proc(out: ^Path) -> bool {
 	return ok
 }
 
-// Applies voz.toml onto out (which should hold defaults). If there is none yet, migrates voz.ini
-// from the same folder: reads it and writes voz.toml, leaving voz.ini as it was. False if neither
-// can be read.
-config_load :: proc(path: ^Path, out: ^Config) -> bool {
-	if config_read(path, out) do return true
-	old := path^
-	l := 0
-	for old[l] != 0 do l += 1
-	if l < 5 do return false
-	copy(old[l - 4:], "ini") // ".toml" -> ".ini"
-	old[l - 1] = 0
-	if !config_read(&old, out) do return false
-	config_save(path, out)
-	return true
-}
-
 // Applies the file at path onto out, with no migration. False if missing or unreadable.
 config_read :: proc(path: ^Path, out: ^Config) -> bool {
 	fd := posix.open(cstring(&path[0]), {})
@@ -71,15 +55,8 @@ config_read :: proc(path: ^Path, out: ^Config) -> bool {
 config_save :: proc(path: ^Path, c: ^Config) -> bool {
 	buf: [MAX_FILE]u8
 	n := config_format(c, buf[:])
-	if n < 0 do return false
-
-	tmp: Path
-	l := 0
-	for path[l] != 0 do l += 1
-	if l + 5 >= PATH_MAX do return false
-	copy(tmp[:], path[:l])
-	copy(tmp[l:], ".tmp")
-	tmp[l + 4] = 0
+	tmp, fits := path_tmp(path)
+	if n < 0 || !fits do return false
 
 	fd := posix.open(cstring(&tmp[0]), {.WRONLY, .CREAT, .TRUNC}, posix.mode_t{.IRUSR, .IWUSR, .IRGRP, .IROTH})
 	if fd < 0 do return false
