@@ -7,3 +7,6 @@ tests/tests
 vendor/rnnoise/*.lib
 vendor/rnnoise/*.a
 vendor/rnnoise/*.obj
+
+# agent worktrees
+.claude/worktrees/
