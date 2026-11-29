@@ -93,6 +93,10 @@ reload_now :: proc(app: ^App) {
 	shared.exchange_publish(app.exchange, app.cfg.params)
 	tray_tip(app)
 	if old.devices != fresh.devices && !reconcile(app) do retry_arm(app)
+	if old.monitor != fresh.monitor {
+		app.monitor_losses = 0
+		reconcile_monitor(app)
+	}
 	if old.hotkeys != fresh.hotkeys do hotkeys_register(app)
 	if old.start_with_windows != fresh.start_with_windows do autostart_apply(app)
 	render(app, false)

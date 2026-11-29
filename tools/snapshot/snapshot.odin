@@ -19,13 +19,18 @@ main :: proc() {
 	scale: f32 = 2
 	if len(os.args) > 2 do scale, _ = strconv.parse_f32(os.args[2])
 
-	Shot :: struct { name: string, dark: bool, page: ui.Page, popup: ui.Popup, hover: [2]f32 }
+	Shot :: struct { name: string, dark: bool, page: ui.Page, popup: ui.Popup, hover: [2]f32, mon: int } // mon: 0 off, 1 playing, 2 refused
 	shots := []Shot{
-		{"main-dark", true, .Main, .None, {-1, -1}},
-		{"main-light", false, .Main, .None, {-1, -1}},
-		{"advanced-dark", true, .Advanced, .None, {-1, -1}},
-		{"popup-light", false, .Main, .Playback, {400, 168}},
-		{"popup-dark", true, .Main, .Capture, {400, 128}},
+		{"main-dark", true, .Main, .None, {-1, -1}, 0},
+		{"main-light", false, .Main, .None, {-1, -1}, 0},
+		{"advanced-dark", true, .Advanced, .None, {-1, -1}, 0},
+		{"popup-light", false, .Main, .Playback, {400, 168}, 0},
+		{"popup-dark", true, .Main, .Capture, {400, 128}, 0},
+		{"monitor-dark", true, .Monitor, .None, {-1, -1}, 1},
+		{"monitor-light", false, .Monitor, .None, {-1, -1}, 1},
+		{"monitor-off-light", false, .Monitor, .None, {-1, -1}, 0},
+		{"monitor-warn-dark", true, .Monitor, .None, {-1, -1}, 2},
+		{"monitor-popup-dark", true, .Monitor, .Monitor, {420, 230}, 1},
 	}
 	for shot in shots {
 		w, h := i32(ui.PANEL_W * scale + 0.5), i32(ui.PANEL_H * scale + 0.5)
@@ -49,6 +54,16 @@ main :: proc() {
 			params = &params, capture = capture, playback = playback,
 			capture_sel = 1, playback_sel = 0,
 			status = "Running  ·  48 kHz  ·  10 ms", status_kind = .Ok,
+		}
+		mon_on := shot.mon != 0
+		mon_db := dsp.MONITOR_DB_DEFAULT
+		model.monitor = {
+			on = &mon_on, volume_db = &mon_db,
+			devices = []string{"Default output", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}, sel = 2,
+		}
+		switch shot.mon {
+		case 1: model.monitor.status = "Playing on Headphones (Arctis 7 Game)"
+		case 2: model.monitor.status, model.monitor.status_kind = "Not VB-Cable: calls would hear you twice.", .Warn
 		}
 		// Settle the meter on a talking level.
 		for i in 0 ..< 40 {

@@ -16,7 +16,7 @@ CLIP_WARN_DB :: f32(-3)
 HEADER       :: 44
 
 Page :: enum u8 { Main, Advanced, Monitor, Shortcuts }
-Popup :: enum u8 { None, Capture, Playback }
+Popup :: enum u8 { None, Capture, Playback, Monitor }
 
 Ctl :: enum u32 {
 	None,
@@ -62,12 +62,15 @@ Panel_Model :: struct {
 	status:       string,
 	status_kind:  Status_Kind,
 	notice:       string, // shown in place of an Ok status
+	monitor:      Monitor_Model,
 }
 
 Panel_Result :: struct {
 	params:   bool, // params changed: publish + save
 	capture:  int,  // new selection or -1
 	playback: int,
+	monitor:  bool, // monitor on / volume changed
+	monitor_dev: int, // new selection or -1
 	minimize: bool,
 	close:    bool,
 }
@@ -86,7 +89,7 @@ panel_meter_clip :: proc "contextless" (ui: ^Ui) -> Clip {
 @(private) meter_card :: #force_inline proc "contextless" () -> Rect { return {16, HEADER, 160, PANEL_H - HEADER - 16} }
 
 panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) {
-	res.capture, res.playback = -1, -1
+	res.capture, res.playback, res.monitor_dev = -1, -1, -1
 	ui_begin(ui)
 	th := &ui.th
 	fill_rect(ui.c, S(ui, {0, 0, PANEL_W, PANEL_H}), th.bg)
@@ -106,7 +109,7 @@ panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) 
 	case .Advanced:
 		res.params |= page_advanced(ui, p, m, RX, RW)
 	case .Monitor:
-		res.params |= page_monitor(ui, p, m, RX, RW)
+		res.monitor |= page_monitor(ui, p, m, RX, RW)
 	case .Shortcuts:
 		res.params |= page_shortcuts(ui, p, m, RX, RW)
 	}
@@ -125,13 +128,18 @@ panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) 
 
 	// Popup last: drawn on top, owns input while open.
 	if p.popup != .None {
-		items := p.popup == .Capture ? m.capture : m.playback
-		sel := p.popup == .Capture ? m.capture_sel : m.playback_sel
-		anchor := p.popup == .Capture ? cap_anchor : play_anchor
+		items, sel, anchor := m.capture, m.capture_sel, cap_anchor
+		#partial switch p.popup {
+		case .Playback: items, sel, anchor = m.playback, m.playback_sel, play_anchor
+		case .Monitor:  items, sel, anchor = m.monitor.devices, m.monitor.sel, monitor_anchor(RX, RW)
+		}
 		picked, close := list_popup(ui, u32(Ctl.Popup_Items), anchor, items, sel, &p.scroll, PANEL_H - 8)
 		if picked >= 0 && picked != sel {
-			if p.popup == .Capture do res.capture = picked
-			else do res.playback = picked
+			#partial switch p.popup {
+			case .Capture:  res.capture = picked
+			case .Playback: res.playback = picked
+			case .Monitor:  res.monitor_dev = picked
+			}
 		}
 		if close do p.popup = .None
 	}

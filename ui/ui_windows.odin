@@ -87,6 +87,12 @@ App :: struct {
 	playback_names: [audio.MAX_DEVICES + 1]string,
 	open_capture:   config.Name, // what the engine has open right now
 	open_playback:  config.Name,
+	monitor_names:  [audio.MAX_DEVICES + 1]string,
+	open_monitor:   config.Name, // the monitor device open right now, if any
+	monitor_losses: int,         // monitor streams that died since the user last acted; caps reopening
+	monitor_buf:    [320]u8,     // monitor page status line
+	monitor_len:    int,
+	monitor_kind:   Status_Kind,
 	engine:    ^audio.Engine,
 	exchange:  ^shared.Param_Exchange,
 	meters:    ^shared.Meters,
@@ -161,6 +167,7 @@ ui_run :: proc(app: ^App) -> int {
 
 // Stops audio and flushes a pending save. The tray icon goes in WM_DESTROY.
 ui_shutdown :: proc(app: ^App) {
+	audio.monitor_stop(app.engine)
 	audio.engine_stop(app.engine)
 	save_now(app)
 	dib_destroy(app)
@@ -263,6 +270,7 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 			save_now(app)
 		case TIMER_DEVCHANGE:
 			win.KillTimer(hwnd, TIMER_DEVCHANGE)
+			app.monitor_losses = 0 // hardware changed: worth trying the monitor again
 			if !reconcile(app) do retry_arm(app)
 			render(app, false)
 		case TIMER_RETRY:
@@ -287,9 +295,15 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 		return 0
 
 	case WM_APP_DEVICE_LOST:
+		mon_lost := audio.monitor_state(app.engine) == .Device_Lost
+		if mon_lost do monitor_lost(app)
 		if audio.engine_state(app.engine) == .Device_Lost {
 			audio.engine_stop(app.engine)
 			if !reconcile(app) do retry_arm(app)
+			render(app, false)
+		} else if mon_lost {
+			audio.engine_enumerate(app.engine, &app.devices)
+			reconcile_monitor(app)
 			render(app, false)
 		}
 		return 0
@@ -377,6 +391,11 @@ render :: proc(app: ^App, meter_tick: bool) {
 	}
 	m.capture, m.capture_sel = device_names(app, true)
 	m.playback, m.playback_sel = device_names(app, false)
+	m.monitor = {
+		on = &app.cfg.monitor.on, volume_db = &app.cfg.monitor.volume_db,
+		status = string(app.monitor_buf[:app.monitor_len]), status_kind = app.monitor_kind,
+	}
+	m.monitor.devices, m.monitor.sel = monitor_names(app)
 	if meter_tick {
 		now := time.tick_now()
 		m.dt = f32(time.duration_seconds(time.tick_diff(app.last_tick, now)))
@@ -403,6 +422,30 @@ render :: proc(app: ^App, meter_tick: bool) {
 		arm_save(app)
 		render(app, false)
 	}
+	if res.monitor || res.monitor_dev >= 0 {
+		if res.monitor_dev >= 0 do config.name_set(&app.cfg.monitor.device, res.monitor_dev == 0 ? "" : m.monitor.devices[res.monitor_dev])
+		app.monitor_losses = 0
+		reconcile_monitor(app)
+		arm_save(app)
+		render(app, false)
+	}
+}
+
+// Every output except VB-Cable inputs: monitoring into the cable would double the voice in calls.
+@(private)
+monitor_names :: proc(app: ^App) -> (names: []string, sel: int) {
+	d := &app.devices
+	app.monitor_names[0] = "Default output"
+	n := 1
+	for &dev in d.playback[:d.playback_count] {
+		if audio.is_cable_input(audio.device_name(&dev)) do continue
+		app.monitor_names[n] = audio.device_name(&dev)
+		n += 1
+	}
+	names = app.monitor_names[:n]
+	saved := config.name_string(&app.cfg.monitor.device)
+	if len(saved) > 0 do for name, i in names[1:] do if name == saved do sel = i + 1
+	return
 }
 
 @(private)
@@ -546,6 +589,7 @@ playback_target :: proc(app: ^App) -> ^audio.Device_Info {
 @(private)
 reconcile :: proc(app: ^App) -> bool {
 	ok := reconcile_open(app)
+	reconcile_monitor(app)
 	if ok && app.retry_armed { // audio is back, by whichever path: stop retrying
 		win.KillTimer(app.hwnd, TIMER_RETRY)
 		app.retry_armed = false
@@ -590,6 +634,66 @@ reconcile_open :: proc(app: ^App) -> bool {
 	return ok
 }
 
+@(private) MONITOR_LOSS_MAX :: 3 // reopen after this many dead streams only once something changes
+
+// Monitor device on a second output. Runs only while the main engine does, never on VB-Cable
+// or on voz's own output, and never at the cost of the main path: every failure here just
+// stops the monitor and leaves a note on the Monitor page. Uses the last enumeration.
+@(private)
+reconcile_monitor :: proc(app: ^App) {
+	e := app.engine
+	audio.monitor_set_volume(e, app.cfg.monitor.volume_db)
+	dev, why := monitor_target(app)
+	if dev != nil && !(audio.monitor_running(e) && config.name_string(&app.open_monitor) == audio.device_name(dev)) {
+		if app.monitor_losses >= MONITOR_LOSS_MAX {
+			dev, why = nil, "Monitor device keeps stopping. Pick it again."
+		} else if audio.monitor_start(e, &dev.id) {
+			config.name_set(&app.open_monitor, audio.device_name(dev))
+		} else {
+			dev, why = nil, "Couldn't open the monitor device."
+		}
+	}
+	if dev == nil {
+		audio.monitor_stop(e)
+		app.open_monitor.len = 0
+		monitor_status(app, len(why) > 0 ? .Warn : .Ok, why)
+	} else {
+		monitor_status(app, .Ok, "Playing on ", audio.device_name(dev))
+	}
+}
+
+// The device to monitor on, or nil and why not ("" when monitoring is simply off).
+@(private)
+monitor_target :: proc(app: ^App) -> (dev: ^audio.Device_Info, why: string) {
+	mc := &app.cfg.monitor
+	if !mc.on do return nil, ""
+	if !audio.engine_running(app.engine) do return nil, "Starts once the microphone and output run."
+	d := &app.devices
+	devs := d.playback[:d.playback_count]
+	saved := config.name_string(&mc.device)
+	dev = len(saved) > 0 ? audio.device_find(devs, saved) : audio.device_default(devs)
+	if dev == nil do return nil, len(saved) > 0 ? "Monitor device not connected." : "No default output device."
+	name := audio.device_name(dev)
+	if audio.is_cable_input(name) do return nil, "Not VB-Cable: calls would hear you twice."
+	if name == config.name_string(&app.open_playback) do return nil, "That's voz's own output. Pick another device."
+	return dev, ""
+}
+
+// The monitor stream died (unplugged, disabled, format change): stop it; the caller reconciles.
+@(private)
+monitor_lost :: proc(app: ^App) {
+	audio.monitor_stop(app.engine)
+	app.open_monitor.len = 0
+	app.monitor_losses += 1
+}
+
+@(private)
+monitor_status :: proc(app: ^App, kind: Status_Kind, parts: ..string) {
+	n := 0
+	for s in parts do n += copy(app.monitor_buf[n:], s)
+	app.monitor_len, app.monitor_kind = n, kind
+}
+
 @(private)
 params_changed :: proc(app: ^App) {
 	shared.exchange_publish(app.exchange, app.cfg.params)
@@ -607,6 +711,12 @@ retry_arm :: proc(app: ^App) {
 // Audio should be playing but isn't (it never opened, or the stream stopped): reopen, or keep retrying.
 @(private)
 check_stream :: proc(app: ^App) {
+	if app.open_monitor.len > 0 && !audio.monitor_running(app.engine) {
+		monitor_lost(app)
+		audio.engine_enumerate(app.engine, &app.devices)
+		reconcile_monitor(app)
+		render(app, false)
+	}
 	if app.retry_armed || audio.engine_running(app.engine) do return
 	if !reconcile(app) do retry_arm(app)
 	render(app, false)

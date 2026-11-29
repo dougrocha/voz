@@ -24,6 +24,11 @@ debug builds and `odin test` show the item greyed out and never touch the regist
 **Shortcut:** set a global key to toggle bypass under `[hotkeys]` in `voz.toml`, e.g. `toggle_bypass = "Ctrl+Shift+B"`
 (modifiers Ctrl, Shift, Alt, Super/Win; keys A-Z, 0-9, F1-F24, Space, PageUp, MediaPlayPause, ...). If another app already owns it, the status line says so.
 
+**Hear yourself:** the Monitor page plays your processed voice (exactly what VB-Cable gets, about 20 ms late) on a
+second output, e.g. headphones, while you tune. It's off until you turn it on, and saved under `[monitor]` in `voz.toml`
+(`on`, `device`, `volume_db`). Use headphones: on speakers the mic picks the sound back up. voz won't monitor into
+VB-Cable or onto its own output, and if the monitor device is missing or fails, only the monitor stops.
+
 For now, closing the voz window quits voz (`close_quits = true`) and voz opens the window on start
 (`start_minimized = false`). Set `close_quits = false` under `[app]` in `voz.toml` to keep voz running in the tray instead.
 
