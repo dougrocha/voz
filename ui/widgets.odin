@@ -164,7 +164,7 @@ slider :: proc(ui: ^Ui, id: u32, r: Rect, v: ^f32, lo, hi, step: f32, enabled :=
 	return changed
 }
 
-toggle :: proc(ui: ^Ui, id: u32, x, cy: f32, v: ^bool) -> bool {
+toggle :: proc(ui: ^Ui, id: u32, x, cy: f32, v: ^bool, dim := false) -> bool {
 	th := &ui.th
 	TW, TH :: 32, 18
 	it := interact(ui, id, {x, cy - 16, TW, 32})
@@ -173,7 +173,8 @@ toggle :: proc(ui: ^Ui, id: u32, x, cy: f32, v: ^bool) -> bool {
 	pill := S(ui, {x, cy - TH / 2, TW, TH})
 	knob: f32 = it.held ? 5.5 : 6
 	if v^ {
-		fill_rrect(ui.c, pill, TH / 2 * ui.s, it.hover ? th.accent_hover : th.accent)
+		on := dim ? mix(th.card, th.accent, 0.45) : (it.hover ? th.accent_hover : th.accent) // dim: still clickable, but the block is skipped
+		fill_rrect(ui.c, pill, TH / 2 * ui.s, on)
 		fill_circle(ui.c, (x + TW - 9) * ui.s, cy * ui.s, knob * ui.s, th.on_accent)
 	} else {
 		fill_rrect(ui.c, pill, TH / 2 * ui.s, it.hover ? th.ctrl_hover : th.ctrl)

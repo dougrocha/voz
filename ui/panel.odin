@@ -180,7 +180,12 @@ panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) 
 	// Status line. An overload suspension outranks "Running", then mute.
 	sy: f32 = STATUS_Y
 	status, kind := m.status, m.status_kind
-	if m.params.bypass && kind == .Ok {
+	// What the other side hears comes first: nothing, or the unprocessed mic.
+	if kind == .Ok && m.muted {
+		status, kind = "Muted", .Error
+	} else if kind == .Ok && panel_out_muted(m) {
+		status, kind = "Push to talk", .Error
+	} else if m.params.bypass && kind == .Ok {
 		status, kind = "Bypassed", .Warn
 	} else if p.ns_suspended && kind == .Ok {
 		status, kind = "Noise suppression paused: CPU overloaded. Toggle it to retry.", .Warn
@@ -336,17 +341,17 @@ page_main :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, cap_anchor, 
 		fill_rrect(ui.c, S(ui, {RX + 6, lcy - ROW / 2 + 2, RW - 12, ROW - 4}), CTRL_RADIUS * ui.s, mix(th.card, th.ctrl_hover, 0.6))
 	}
 	changed |= slider_row(ui, .Input_Gain, RX, RW, cy, "Input gain", &pr.input_gain_db, -24, 24, 0.5, " dB", live); cy += ROW
-	if switch_row(ui, .NS_On, RX, RW, cy, "Noise suppression", &pr.ns_on) {
+	if switch_row(ui, .NS_On, RX, RW, cy, "Noise suppression", &pr.ns_on, live) {
 		changed = true
 		if pr.ns_on do p.ns_suspended = false // re-enabling clears the overload notice
 	}
 	changed |= row_slider(ui, .NS_Strength, RX, RW, cy, &pr.ns_strength, 0, 1, 0.05, "%", live && pr.ns_on, 100); cy += ROW
-	changed |= switch_row(ui, .Gate_On, RX, RW, cy, "Gate", &pr.gate_on)
+	changed |= switch_row(ui, .Gate_On, RX, RW, cy, "Gate", &pr.gate_on, live)
 	changed |= row_slider(ui, .Gate_Thresh, RX, RW, cy, &pr.gate_thresh_db, METER_DB_MIN, 0, 1, " dB", live && pr.gate_on); cy += ROW
-	changed |= switch_row(ui, .Comp_On, RX, RW, cy, "Compressor", &pr.comp_on)
+	changed |= switch_row(ui, .Comp_On, RX, RW, cy, "Compressor", &pr.comp_on, live)
 	changed |= row_slider(ui, .Comp_Thresh, RX, RW, cy, &pr.comp_thresh_db, METER_DB_MIN, 0, 1, " dB", live && pr.comp_on); cy += ROW
 	changed |= slider_row(ui, .Output_Gain, RX, RW, cy, "Output gain", &pr.output_gain_db, -24, 24, 0.5, " dB", live); cy += ROW
-	changed |= switch_row(ui, .Limiter_On, RX, RW, cy, "Limiter", &pr.limiter_on)
+	changed |= switch_row(ui, .Limiter_On, RX, RW, cy, "Limiter", &pr.limiter_on, live)
 	changed |= row_slider(ui, .Limiter_Ceiling, RX, RW, cy, &pr.limiter_ceiling_db, -12, 0, 0.5, " dB", live && pr.limiter_on)
 	return
 }
@@ -391,9 +396,9 @@ row_label :: proc(ui: ^Ui, RX, cy: f32, name: string, enabled := true) {
 
 // Name plus a switch at the right edge.
 @(private)
-switch_row :: proc(ui: ^Ui, id: Ctl, RX, RW, cy: f32, name: string, v: ^bool) -> bool {
-	row_label(ui, RX, cy, name)
-	return toggle(ui, u32(id), RX + RW - 16 - 32, cy, v)
+switch_row :: proc(ui: ^Ui, id: Ctl, RX, RW, cy: f32, name: string, v: ^bool, live := true) -> bool {
+	row_label(ui, RX, cy, name, live)
+	return toggle(ui, u32(id), RX + RW - 16 - 32, cy, v, !live)
 }
 
 @(private)
@@ -506,13 +511,13 @@ meter :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (changed: bool) {
 	for db := f32(0); db >= METER_DB_MIN; db -= 10 {
 		num: [8]u8
 		y := ydb(top, bot, db)
-		label(ui, &ui.f.small, IN_X - 10, y, num_text(num[:], db, 0), th.sub, .Right)
+		label(ui, &ui.f.small, IN_X - 10, y, num_text(num[:], -db, 0), th.sub, .Right) // the scale is all below 0, so no signs
 		fill_rect(ui.c, S(ui, {IN_X - 6, y - 0.5, 3, 1}), th.faint)
 	}
 
 	// Two tones: lit above the gate threshold, dim below it (the gate holds that back).
 	gate_db := pr.gate_on && !pr.bypass ? pr.gate_thresh_db : METER_DB_MIN
-	lit := mix(th.meter_bg, th.text, th.dark ? 0.68 : 0.62)
+	lit := mix(th.meter_bg, th.text, th.dark ? 0.68 : 0.5)
 	seg_bar(ui, IN_X, BAR_W, top, bot, p.in_db, p.peak_db, gate_db, lit)
 	seg_bar(ui, OUT_X, BAR_W, top, bot, p.out_db, p.out_peak_db, METER_DB_MIN, lit)
 	gr_bar(ui, GR_X, GR_W, top, bot, p.gr_db)

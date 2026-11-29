@@ -146,8 +146,8 @@ eq_readout :: proc(ui: ^Ui, x, cy: f32, b: dsp.EQ_Band, index: int) {
 	n += copy(field[n:], " dB")
 	label(ui, &ui.f.caption, x + 230, cy, string(field[:n]), th.text, .Right)
 
-	label(ui, &ui.f.caption, x + 262, cy, b.kind == .Peaking ? "Q" : "Slope", th.faint)
-	label(ui, &ui.f.caption, x + (b.kind == .Peaking ? 276 : 296), cy, num_text(num[:], b.q, b.kind == .Peaking ? 1 : 2), th.text)
+	label(ui, &ui.f.caption, x + 262, cy, b.kind == .Peaking ? "Width" : "Slope", th.faint)
+	label(ui, &ui.f.caption, x + 300, cy, num_text(num[:], b.q, b.kind == .Peaking ? 1 : 2), th.text)
 }
 
 // Position of f along the graph's log axis, 0..1.
