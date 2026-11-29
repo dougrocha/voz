@@ -169,11 +169,11 @@ exchange_latest_wins :: proc(t: ^testing.T) {
 @(test)
 meters_peak_hold_and_reset :: proc(t: ^testing.T) {
 	m: shared.Meters
-	shared.meters_store(&m, {in_peak = 0.5, out_peak = 0.25, gate_gain = 1, comp_gr_db = 3})
-	shared.meters_store(&m, {in_peak = 0.1, out_peak = 0.75, gate_gain = 0.5, comp_gr_db = 1})
+	shared.meters_store(&m, {in_peak = 0.5, out_peak = 0.25, comp_gr_db = 3})
+	shared.meters_store(&m, {in_peak = 0.1, out_peak = 0.75, comp_gr_db = 1})
 	s := shared.meters_load(&m)
 	testing.expect(t, s.in_peak == 0.5 && s.out_peak == 0.75)
-	testing.expect(t, s.gate_gain == 0.5 && s.comp_gr_db == 1)
+	testing.expect(t, s.comp_gr_db == 1)
 	s = shared.meters_load(&m)
 	testing.expect(t, s.in_peak == 0 && s.out_peak == 0)
 }
@@ -311,7 +311,7 @@ biquad_response_matches_design :: proc(t: ^testing.T) {
 	testing.expectf(t, abs(dsp.biquad_db(peak, FS, 1000) - 6) < 0.01, "peak gain at f0: %v", dsp.biquad_db(peak, FS, 1000))
 	testing.expect(t, abs(dsp.biquad_db(peak, FS, 20)) < 0.1, "peaking is flat far below f0")
 
-	shelf := dsp.coefs_high_shelf(FS, 8000, 1, 4)
+	shelf := dsp.coefs_shelf(FS, 8000, 1, 4, true)
 	testing.expect(t, abs(dsp.biquad_db(shelf, FS, 20_000) - 4) < 0.3, "high shelf reaches its gain")
 	testing.expect(t, abs(dsp.biquad_db(shelf, FS, 100)) < 0.05, "and is flat at the low end")
 

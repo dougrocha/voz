@@ -40,22 +40,7 @@ monitor_start :: proc(e: ^Engine, playback: ^ma.device_id) -> bool {
 	monitor_stop(e)
 	m := &e.mon
 
-	cfg := ma.device_config_init(.playback)
-	cfg.sampleRate                = dsp.SAMPLE_RATE
-	cfg.periodSizeInFrames        = DEFAULT_PERIOD_FRAMES
-	cfg.performanceProfile        = .low_latency
-	cfg.noPreSilencedOutputBuffer = true
-	cfg.noClip                    = true // post-limiter; the gain is at most +6 dB
-	cfg.dataCallback              = monitor_callback
-	cfg.notificationCallback      = monitor_notification
-	cfg.pUserData                 = e
-	cfg.playback.pDeviceID        = playback
-	cfg.playback.format           = .f32
-	cfg.playback.channels         = 1 // miniaudio copies mono to every device channel
-	cfg.playback.shareMode        = .shared
-	cfg.wasapi.usage              = .pro_audio
-	cfg.wasapi.noAutoStreamRouting = true // as the main device: the UI resolves "default"
-
+	cfg := device_config(e, .playback, playback, DEFAULT_PERIOD_FRAMES, monitor_callback)
 	if ma.device_init(&e.ctx, &cfg, &m.device) != .SUCCESS do return false
 	m.has_dev = true
 
@@ -95,13 +80,4 @@ monitor_callback :: proc "c" (dev: ^ma.device, output, input: rawptr, frames: u3
 		s *= g
 	}
 	m.cur_gain = want
-}
-
-@(private)
-monitor_notification :: proc "c" (n: ^ma.device_notification) {
-	if n.type != .stopped do return
-	e := (^Engine)(n.pDevice.pUserData)
-	_, lost := intrinsics.atomic_compare_exchange_strong_explicit(
-		&e.mon.state, Engine_State.Running, Engine_State.Device_Lost, .Acq_Rel, .Acquire)
-	if lost && e.ui_notify != nil do e.ui_notify()
 }
