@@ -10,7 +10,7 @@ import "../../ui"
 
 // Timings for the DSP chain, the UI, glyphs and the startup pieces that run without audio devices.
 // `bench` prints them; `bench dump <file>` writes the chain's output for a fixed input, to compare
-// across builds with tools/cmpbin.
+// for another build to compare against with `bench check <file>`. `bench dsp|ui|glyphs|startup` runs one part.
 
 FS    :: f32(dsp.SAMPLE_RATE)
 BLOCK :: 480
@@ -103,6 +103,33 @@ dump :: proc(path: string) {
 		os.exit(1)
 	}
 	fmt.printf("wrote %d samples (%d cases) to %s\n", len(out), len(cases), path)
+}
+
+// Compares this build's output with a dump from another build. Exits 1 on any difference.
+check :: proc(path: string) {
+	bytes, err := os.read_entire_file(path, context.allocator)
+	if err != nil || len(bytes) != len(cases) * len(signal) * 4 {
+		fmt.eprintln("couldn't read", path, "or it is from a different set of cases")
+		os.exit(1)
+	}
+	want := ([^]f32)(raw_data(bytes))[:len(bytes) / 4]
+	ns := dsp.rnnoise_create(nil)
+	got := make([]f32, len(signal))
+	failed := false
+	for c, i in cases {
+		chain_pass(c, ns, got)
+		differ := 0
+		worst: f32
+		for g, j in got {
+			w := want[i * len(signal) + j]
+			if transmute(u32)g != transmute(u32)w do differ += 1
+			worst = max(worst, abs(g - w))
+		}
+		fmt.printf("  %-34s %d of %d samples differ, largest difference %g\n", c.name, differ, len(got), worst)
+		failed |= differ != 0
+	}
+	if failed do os.exit(1)
+	fmt.println("identical, bit for bit")
 }
 
 Stage :: struct {
@@ -298,6 +325,17 @@ main :: proc() {
 	if len(os.args) == 3 && os.args[1] == "dump" {
 		dump(os.args[2])
 		return
+	}
+	if len(os.args) == 3 && os.args[1] == "check" {
+		check(os.args[2])
+		return
+	}
+	only := len(os.args) == 2 ? os.args[1] : ""
+	switch only {
+	case "dsp":     bench_dsp(); return
+	case "ui":      bench_ui(1); bench_ui(2); return
+	case "glyphs":  bench_glyphs(1); bench_glyphs(2); return
+	case "startup": bench_startup(); return
 	}
 	bench_dsp()
 	bench_ui(1)

@@ -146,9 +146,7 @@ chain_apply_params :: proc "contextless" (ch: ^Chain, p: ^Params, fs: f32) {
 	}
 
 	c := &ch.comp
-	c.threshold_db = p.comp_thresh_db
-	c.slope        = 1 - 1 / max(p.comp_ratio, 1)
-	c.makeup_db    = p.comp_makeup_db
+	compressor_set(c, p.comp_thresh_db, p.comp_ratio, p.comp_makeup_db)
 	// Envelope runs per sample, so per-sample coefficients.
 	c.att          = time_coef(p.comp_attack_ms, fs)
 	c.rel          = time_coef(p.comp_release_ms, fs)
