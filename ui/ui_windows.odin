@@ -30,6 +30,7 @@ WM_APP_SHOW        :: win.WM_APP + 3
 @(private) MENU_SHOW   :: 1
 @(private) MENU_BYPASS :: 2
 @(private) MENU_QUIT   :: 3
+@(private) MENU_AUTOSTART :: 4
 
 // Missing from core:sys/windows.
 @(private) NOTIFYICON_VERSION_4 :: 4
@@ -125,6 +126,7 @@ ui_init :: proc(app: ^App, show: bool) -> bool {
 	app.taskbar_created = win.RegisterWindowMessageW("TaskbarCreated")
 	tray_add(app, wc.hIconSm)
 	hotkeys_register(app)
+	autostart_apply(app)
 
 	if !reconcile(app) do retry_arm(app)
 
@@ -620,6 +622,12 @@ tray_menu :: proc(app: ^App, x, y: i32) {
 	win.AppendMenuW(m, win.MF_STRING, MENU_SHOW, shown ? "Hide" : "Show")
 	win.AppendMenuW(m, win.MF_STRING | (app.cfg.params.bypass ? win.MF_CHECKED : 0), MENU_BYPASS, "Bypass")
 	win.AppendMenuW(m, win.MF_SEPARATOR, 0, nil)
+	when config.AUTOSTART_ALLOWED {
+		win.AppendMenuW(m, win.MF_STRING | (app.cfg.start_with_windows ? win.MF_CHECKED : 0), MENU_AUTOSTART, "Start with Windows")
+	} else {
+		win.AppendMenuW(m, win.MF_STRING | win.MF_GRAYED, MENU_AUTOSTART, "Start with Windows (release builds only)")
+	}
+	win.AppendMenuW(m, win.MF_SEPARATOR, 0, nil)
 	win.AppendMenuW(m, win.MF_STRING, MENU_QUIT, "Quit")
 
 	win.SetForegroundWindow(app.hwnd) // otherwise the menu won't close on outside click
@@ -630,6 +638,7 @@ tray_menu :: proc(app: ^App, x, y: i32) {
 	case MENU_SHOW:   show_window(app, !shown)
 	case MENU_BYPASS: set_bypass(app, !app.cfg.params.bypass)
 	case MENU_QUIT:   win.DestroyWindow(app.hwnd)
+	case MENU_AUTOSTART: set_autostart(app, !app.cfg.start_with_windows)
 	}
 }
 

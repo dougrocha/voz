@@ -48,7 +48,7 @@ main :: proc() {
 		context.temp_allocator = mem.panic_allocator()
 	}
 
-	if !ui.ui_init(&g_app, first_run || !g_app.cfg.start_minimized) {
+	if !ui.ui_init(&g_app, !ui.launched_to_tray() && (first_run || !g_app.cfg.start_minimized)) {
 		win.MessageBoxW(nil, "Couldn't create the window.", "voz", win.MB_ICONERROR)
 		return
 	}

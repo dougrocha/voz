@@ -44,10 +44,15 @@ Config :: struct {
 	hotkeys:         [Hotkey_Action]Hotkey,
 	start_minimized: bool,
 	close_quits:     bool, // closing the window exits voz instead of hiding it to the tray
+	start_with_windows: bool, // opt-in; see AUTOSTART_ALLOWED
 }
 
+// Only ship builds (-define:VOZ_SHIP=true, not -debug) may register voz to start with Windows.
+// Dev, debug and test builds never touch the registry, whatever start_with_windows says.
+AUTOSTART_ALLOWED :: #config(VOZ_SHIP, false) && !ODIN_DEBUG
+
 config_default :: proc "contextless" () -> Config {
-	return {params = dsp.params_default(), start_minimized = false, close_quits = true} // debug defaults: window shows, close quits
+	return {params = dsp.params_default(), start_minimized = false, close_quits = true, start_with_windows = false} // debug defaults: window shows, close quits
 }
 
 // ---------------------------------------------------------------------------
@@ -117,6 +122,7 @@ KEYS := [?]Key{
 
 	{"start_minimized", .Bool, offset_of(Config, start_minimized)},
 	{"close_quits",     .Bool, offset_of(Config, close_quits)},
+	{"start_with_windows", .Bool, offset_of(Config, start_with_windows)},
 }
 
 @(private, rodata)

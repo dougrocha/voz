@@ -13,6 +13,7 @@ config_round_trip :: proc(t: ^testing.T) {
 	config.name_set(&a.devices.capture, "Microphone (USB Audio — Ünïcode)")
 	config.name_set(&a.devices.playback, "CABLE Input (VB-Audio Virtual Cable)")
 	a.hotkeys[.Toggle_Bypass] = {mods = 0x4006, vk = 0x42}
+	a.start_with_windows = true
 
 	buf: [config.MAX_FILE]u8
 	n := config.config_format(&a, buf[:])
@@ -53,4 +54,16 @@ config_format_reports_overflow :: proc(t: ^testing.T) {
 	c := config.config_default()
 	small: [64]u8
 	testing.expect(t, config.config_format(&c, small[:]) == -1)
+}
+
+// Start with Windows is opt-in, and builds that tests or dev runs use can't register it at all.
+@(test)
+autostart_is_opt_in_and_off_outside_ship_builds :: proc(t: ^testing.T) {
+	testing.expect(t, !config.config_default().start_with_windows, "off unless the user turns it on")
+
+	c := config.config_default()
+	config.config_parse("start_minimized = true\n", &c)
+	testing.expect(t, !c.start_with_windows, "an ini without the key leaves it off")
+
+	testing.expect(t, !config.AUTOSTART_ALLOWED, "test builds must never touch the Run key; only -define:VOZ_SHIP=true release builds may")
 }

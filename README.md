@@ -12,8 +12,12 @@ The window is drawn by voz itself (`ui/`), and it keeps no pixels around while h
 2. Run `voz.exe` (from PowerShell: `.\voz.exe`). It opens the voz window; output auto-selects "CABLE Input".
 3. In your apps, set the input device to **CABLE Output (VB-Audio Virtual Cable)**.
 
-Click the tray icon to show or hide the window. Settings live in `%APPDATA%\voz\voz.ini`. To start with
-Windows, put a shortcut to `voz.exe` in `shell:startup`.
+Click the tray icon to show or hide the window. Settings live in `%APPDATA%\voz\voz.ini`.
+
+**Start with Windows** is in the tray menu and off until you turn it on. It adds a `voz` entry to
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` that starts voz in the tray (`--tray`); turning it off removes the entry. Only
+release builds made with `-define:VOZ_SHIP=true` (and without `-debug`) can do this. Dev builds, `odin run`,
+debug builds and `odin test` show the item greyed out and never touch the registry.
 
 For now, closing the voz window quits voz (`close_quits = true`) and voz opens the window on start
 (`start_minimized = false`). Set `close_quits = false` in `voz.ini` to keep voz running in the tray instead.
@@ -30,6 +34,9 @@ odin run . -out:voz.exe -o:speed -subsystem:windows -resource:ui/resources.rc
 
 `odin run` builds `voz.exe` and starts it, which opens the voz window. It deletes `voz.exe` when voz exits;
 add `-keep-executable` to keep it, or use `odin build` with the same flags to build without running.
+
+A release build to ship, the only kind that can register Start with Windows:
+`odin build . -out:voz.exe -o:speed -subsystem:windows -resource:ui/resources.rc -define:VOZ_SHIP=true`
 
 Noise suppression is [RNNoise](https://gitlab.xiph.org/xiph/rnnoise) 0.2 (BSD-3), built for AVX2 (Haswell / Zen
 and newer). On older CPUs voz runs without it.
