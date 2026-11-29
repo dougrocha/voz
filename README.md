@@ -9,7 +9,8 @@ hidden it keeps no pixels and wakes once a minute to check the audio stream.
 ## Use
 
 1. Install [VB-Cable](https://vb-audio.com/Cable/) (x64 setup as admin, then reboot).
-2. Run `voz.exe`. Output defaults to CABLE Input.
+2. Run `voz.exe`. Output defaults to CABLE Input. The exe isn't signed yet, so SmartScreen may warn the first time:
+   choose More info, then Run anyway.
 3. In your apps, pick CABLE Output (VB-Audio Virtual Cable) as the microphone.
 
 Click the tray icon to show or hide the window. Closing the window quits voz; set `close_quits = false` under
@@ -83,3 +84,8 @@ odin run tools/bench -o:speed
 
 `bench dump <file>` writes the chain's output for a fixed input and `bench check <file>` compares another
 build against it, bit for bit.
+
+## License
+
+voz is MIT licensed; see [LICENSE](LICENSE). It includes [RNNoise](vendor/rnnoise/COPYING) (BSD), miniaudio
+and stb_truetype. VB-Cable is a separate product from VB-Audio and is not included.
