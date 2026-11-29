@@ -3,11 +3,9 @@ package shared
 import "core:sync"
 import "../dsp"
 
-// ---------------------------------------------------------------------------
 // Param_Exchange: lock-free triple buffer. One writer (UI), one reader (audio).
 // Writer never blocks; reader always sees the latest complete snapshot.
 // `state` packs the middle slot index (bits 0-1) and a dirty flag (bit 2).
-// ---------------------------------------------------------------------------
 
 @(private) DIRTY :: u32(1 << 2)
 @(private) INDEX :: u32(3)
@@ -43,10 +41,8 @@ exchange_acquire :: proc "contextless" (x: ^Param_Exchange) -> (p: ^dsp.Params, 
 	return &x.slots[x.read_idx], true
 }
 
-// ---------------------------------------------------------------------------
 // Meters: audio writes once per block, UI reads only while the window is visible.
 // f32 stored as u32 bits; relaxed ordering, tearing between fields is harmless.
-// ---------------------------------------------------------------------------
 
 Meters :: struct {
 	in_peak:    u32,

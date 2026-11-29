@@ -39,7 +39,6 @@ WM_APP_SHOW        :: win.WM_APP + 3
 @(private) NOTIFYICON_VERSION_4 :: 4
 @(private) NIF_SHOWTIP          :: 0x80
 @(private) NIN_KEYSELECT        :: win.NIN_SELECT | 1
-@(private) MOD_NOREPEAT         :: 0x4000
 @(private) DBT_DEVNODES_CHANGED :: 0x0007
 @(private) IDI_APPLICATION      :: 32512
 @(private) IDC_ARROW            :: 32512
@@ -90,6 +89,8 @@ App :: struct {
 	retries_left: int,
 	retry_armed:  bool,
 	status_buf:   [96]u8,
+	notice_buf:   [96]u8, // a warning shown while audio is fine, e.g. a shortcut that is taken
+	notice_len:   int,
 	status_len:   int,
 	status_kind:  Status_Kind,
 	ctx:       runtime.Context,
@@ -158,9 +159,7 @@ ui_shutdown :: proc(app: ^App) {
 	dib_destroy(app)
 }
 
-// ---------------------------------------------------------------------------
 // Window procedure
-// ---------------------------------------------------------------------------
 
 @(private)
 wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPARAM) -> win.LRESULT {
@@ -360,6 +359,7 @@ render :: proc(app: ^App, meter_tick: bool) {
 		params = &app.cfg.params,
 		status = string(app.status_buf[:app.status_len]),
 		status_kind = app.status_kind,
+		notice = string(app.notice_buf[:app.notice_len]),
 	}
 	m.capture, m.capture_sel = device_names(app, true)
 	m.playback, m.playback_sel = device_names(app, false)
@@ -503,9 +503,7 @@ off_screen :: proc(app: ^App) {
 	win.SetTimer(app.hwnd, TIMER_HEALTH, HEALTH_MS, nil)
 }
 
-// ---------------------------------------------------------------------------
 // Devices
-// ---------------------------------------------------------------------------
 
 // Saved mic if connected, else the Windows default, else the first mic (a mic fallback is
 // harmless). The list never holds a VB-Cable output, so when Windows' default mic is one, this
@@ -618,9 +616,7 @@ save_now :: proc(app: ^App) {
 	app.save_pending = false
 }
 
-// ---------------------------------------------------------------------------
 // Tray
-// ---------------------------------------------------------------------------
 
 @(private)
 load_icon :: proc(app: ^App, metric: i32) -> win.HICON {
@@ -695,17 +691,7 @@ set_bypass :: proc(app: ^App, on: bool) {
 	render(app, false)
 }
 
-// ---------------------------------------------------------------------------
-// Hotkeys: plumbing only. Bindings come from config; none are set by default.
-// ---------------------------------------------------------------------------
-
-@(private)
-hotkeys_register :: proc(app: ^App) {
-	for hk, action in app.cfg.hotkeys {
-		if hk.vk == 0 do continue
-		win.RegisterHotKey(app.hwnd, i32(action) + 1, u32(hk.mods) | MOD_NOREPEAT, u32(hk.vk))
-	}
-}
+// Hotkeys: bindings come from config (none by default); see hotkey_windows.odin.
 
 @(private)
 hotkey_action :: proc(app: ^App, action: config.Hotkey_Action) {

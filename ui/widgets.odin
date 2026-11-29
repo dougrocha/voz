@@ -115,8 +115,6 @@ interact :: proc "contextless" (ui: ^Ui, id: u32, r: Rect) -> (it: Interaction) 
 	return
 }
 
-// ---------------------------------------------------------------------------
-
 CARD_RADIUS :: 12
 CTRL_RADIUS :: 8
 

@@ -204,9 +204,7 @@ chain_cost :: proc(t: ^testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // Noise suppression (RNNoise)
-// ---------------------------------------------------------------------------
 
 // Only the NS stage: everything else off.
 ns_only :: proc() -> dsp.Params {

@@ -33,15 +33,6 @@ Device_Choice :: struct {
 	playback: Name,
 }
 
-// Hotkey plumbing: actions and bindings exist, nothing is bound by default.
-Hotkey_Action :: enum u8 { Toggle_Bypass }
-
-// Win32 RegisterHotKey modifiers (MOD_*) and virtual key. vk == 0 means unbound.
-Hotkey :: struct {
-	mods: u16,
-	vk:   u16,
-}
-
 Config :: struct {
 	params:          dsp.Params,
 	devices:         Device_Choice,
@@ -59,11 +50,9 @@ config_default :: proc "contextless" () -> Config {
 	return {params = dsp.params_default(), start_minimized = false, close_quits = true, start_with_windows = false} // debug defaults: window shows, close quits
 }
 
-// ---------------------------------------------------------------------------
 // Key table
-// ---------------------------------------------------------------------------
 
-@(private) Kind :: enum u8 { Bool, F32, U16, EQ_Kind, Name }
+@(private) Kind :: enum u8 { Bool, F32, EQ_Kind, Name, Hotkey }
 
 // Each section is a TOML table, in file order. Eq is an array of tables: one [[eq]] per band.
 @(private) Sec :: enum u8 { Root, Highpass, Noise, Gate, Eq, Compressor, Devices, Hotkeys, App }
@@ -86,11 +75,11 @@ SECS := [Sec]Sec_Info{
 	.Eq         = {"eq",         "EQ bands in order; kind = off | peaking | low_shelf | high_shelf", EQ_BANDS, size_of(dsp.EQ_Band)},
 	.Compressor = {"compressor", "evens out loud and quiet speech",                           1, 0},
 	.Devices    = {"devices",    "matched by name; \"\" = system default (playback: VB-Cable)", 1, 0},
-	.Hotkeys    = {"hotkeys",    "Win32 MOD_* flags and virtual key; vk = 0 is unbound",      1, 0},
+	.Hotkeys    = {"hotkeys",    "global shortcuts, e.g. \"Ctrl+Shift+B\"; \"\" = none",           1, 0},
 	.App        = {"app",        "",                                                          1, 0},
 }
 
-@(private) Key :: struct {
+@(private) Setting :: struct {
 	sec:    Sec,
 	name:   string,
 	kind:   Kind,
@@ -101,11 +90,11 @@ SECS := [Sec]Sec_Info{
 
 @(private) P  :: offset_of(Config, params)
 @(private) EB :: P + offset_of(dsp.Params, eq)
-@(private) HK :: offset_of(Config, hotkeys) + uintptr(Hotkey_Action.Toggle_Bypass) * size_of(Hotkey)
+@(private) HK :: offset_of(Config, hotkeys)
 @(private) DV :: offset_of(Config, devices)
 
 @(private, rodata)
-KEYS := [?]Key{
+KEYS := [?]Setting{
 	{.Root, "bypass",         .Bool, P + offset_of(dsp.Params, bypass),         "true: pass the mic through untouched", "bypass"},
 	{.Root, "input_gain_db",  .F32,  P + offset_of(dsp.Params, input_gain_db),  "-24 .. 24", "input_gain_db"},
 	{.Root, "output_gain_db", .F32,  P + offset_of(dsp.Params, output_gain_db), "-24 .. 24", "output_gain_db"},
@@ -140,8 +129,7 @@ KEYS := [?]Key{
 	{.Devices, "capture",  .Name, DV + offset_of(Device_Choice, capture),  "", "capture_device"},
 	{.Devices, "playback", .Name, DV + offset_of(Device_Choice, playback), "", "playback_device"},
 
-	{.Hotkeys, "toggle_bypass_mods", .U16, HK + offset_of(Hotkey, mods), "", "hotkey_toggle_bypass_mods"},
-	{.Hotkeys, "toggle_bypass_vk",   .U16, HK + offset_of(Hotkey, vk),   "", "hotkey_toggle_bypass_vk"},
+	{.Hotkeys, "toggle_bypass", .Hotkey, HK + uintptr(Hotkey_Action.Toggle_Bypass) * size_of(Hotkey), "bypass on / off", ""},
 
 	{.App, "start_minimized",    .Bool, offset_of(Config, start_minimized),    "start hidden in the tray", "start_minimized"},
 	{.App, "close_quits",        .Bool, offset_of(Config, close_quits),        "false: closing keeps voz in the tray", "close_quits"},
@@ -156,9 +144,7 @@ EQ_KIND_NAMES := [dsp.EQ_Kind]string{
 	.High_Shelf = "high_shelf",
 }
 
-// ---------------------------------------------------------------------------
 // Parse
-// ---------------------------------------------------------------------------
 
 // Applies every recognized key in text onto c. Bad values and lines are skipped.
 config_parse :: proc(text: string, c: ^Config) {
@@ -217,14 +203,14 @@ sec_find :: proc(name: string) -> (Sec, bool) {
 }
 
 @(private)
-key_find :: proc(sec: Sec, name: string) -> (^Key, bool) {
+key_find :: proc(sec: Sec, name: string) -> (^Setting, bool) {
 	for &key in KEYS do if key.sec == sec && key.name == name do return &key, true
 	return nil, false
 }
 
 // voz.ini names: flat, with the eq bands as eq0_hz .. eq3_db.
 @(private)
-legacy_find :: proc(name: string) -> (key: ^Key, idx: int, ok: bool) {
+legacy_find :: proc(name: string) -> (key: ^Setting, idx: int, ok: bool) {
 	if len(name) > 4 && name[:2] == "eq" && name[3] == '_' && name[2] >= '0' && name[2] <= '9' {
 		idx = int(name[2] - '0')
 		for &k in KEYS do if k.sec == .Eq && k.legacy == name[4:] do return &k, idx, true
@@ -235,7 +221,7 @@ legacy_find :: proc(name: string) -> (key: ^Key, idx: int, ok: bool) {
 }
 
 @(private)
-apply :: proc(c: ^Config, key: ^Key, idx: int, raw: string, legacy: bool) {
+apply :: proc(c: ^Config, key: ^Setting, idx: int, raw: string, legacy: bool) {
 	info := SECS[key.sec]
 	if idx < 0 || idx >= info.count do return
 	ptr := rawptr(uintptr(c) + key.offset + uintptr(idx) * info.stride)
@@ -260,8 +246,8 @@ apply :: proc(c: ^Config, key: ^Key, idx: int, raw: string, legacy: bool) {
 		} else if i, iok := strconv.parse_int(v); iok {
 			(^f32)(ptr)^ = f32(i) // 0x / 0o / 0b integers
 		}
-	case .U16:
-		if i, ok := strconv.parse_int(v); ok && i >= 0 && i <= 0xFFFF do (^u16)(ptr)^ = u16(i)
+	case .Hotkey:
+		if hk, ok := hotkey_parse(v); ok do (^Hotkey)(ptr)^ = hk
 	case .EQ_Kind:
 		for name, kind in EQ_KIND_NAMES do if name == v do (^dsp.EQ_Kind)(ptr)^ = kind
 	case .Name:
@@ -312,9 +298,7 @@ unquote :: proc(s: string, buf: []u8) -> (out: string, quoted: bool) {
 	return s, false
 }
 
-// ---------------------------------------------------------------------------
 // Format
-// ---------------------------------------------------------------------------
 
 @(private) NOTE_COL :: 28
 
@@ -371,8 +355,11 @@ value :: proc(w: ^Writer, ptr: rawptr, kind: Kind) {
 		s := strconv.write_float(num[:], f64(f), 'g', -1, 32)
 		if len(s) > 0 && s[0] == '+' do s = s[1:]
 		put(w, s)
-	case .U16:
-		put(w, strconv.write_uint(num[:], u64((^u16)(ptr)^), 10))
+	case .Hotkey:
+		hk_buf: [64]u8
+		put(w, "\"")
+		put(w, hotkey_format((^Hotkey)(ptr)^, hk_buf[:]))
+		put(w, "\"")
 	case .EQ_Kind:
 		put(w, "\"")
 		put(w, EQ_KIND_NAMES[(^dsp.EQ_Kind)(ptr)^])

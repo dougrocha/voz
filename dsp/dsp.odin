@@ -34,9 +34,7 @@ time_coef :: proc "contextless" (ms, fs: f32) -> f32 {
 	return math.exp(-1 / (ms * 0.001 * fs))
 }
 
-// ---------------------------------------------------------------------------
 // Biquad (RBJ cookbook), transposed direct form II
-// ---------------------------------------------------------------------------
 
 Biquad_Coefs :: struct {
 	b0, b1, b2, a1, a2: f32,
@@ -138,9 +136,7 @@ biquad_block :: proc "contextless" (f: ^Biquad, block: []f32) {
 	f.z1, f.z2 = z1, z2
 }
 
-// ---------------------------------------------------------------------------
 // Noise gate: peak detector + hold + smoothed gain toward floor
-// ---------------------------------------------------------------------------
 
 Gate :: struct {
 	threshold:  f32, // linear
@@ -174,10 +170,8 @@ gate_block :: proc "contextless" (g: ^Gate, block: []f32) {
 	g.gain, g.hold_left = gain, hold_left
 }
 
-// ---------------------------------------------------------------------------
 // Compressor: linear-domain peak envelope per sample; gain computed in dB once per
 // COMP_SUBBLOCK samples and linearly interpolated across the sub-block.
-// ---------------------------------------------------------------------------
 
 Compressor :: struct {
 	threshold_db: f32,
@@ -222,10 +216,8 @@ compressor_block :: proc "contextless" (c: ^Compressor, block: []f32) {
 	c.env, c.gain = env, gain
 }
 
-// ---------------------------------------------------------------------------
 // Noise suppression: RNNoise on whole 480-sample frames. Output lags input by NS_DELAY,
 // so the dry path runs through the same delay and strength is a phase-aligned dry/wet mix.
-// ---------------------------------------------------------------------------
 
 NS_DELAY :: 2 * RNNOISE_FRAME // 20 ms: window overlap + one frame of lookahead (measured)
 
@@ -262,9 +254,7 @@ chain_suspend_ns :: proc "contextless" (ch: ^Chain) {
 	ch.gate.voice_mode = false // no VAD: fall back to the level gate
 }
 
-// ---------------------------------------------------------------------------
 // Chain
-// ---------------------------------------------------------------------------
 
 Chain :: struct {
 	bypass:      bool,

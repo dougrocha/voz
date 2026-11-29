@@ -57,6 +57,7 @@ Panel_Model :: struct {
 	dt:           f32,
 	status:       string,
 	status_kind:  Status_Kind,
+	notice:       string, // shown in place of an Ok status
 }
 
 Panel_Result :: struct {
@@ -107,6 +108,8 @@ panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) 
 	status, kind := m.status, m.status_kind
 	if p.ns_suspended && kind == .Ok {
 		status, kind = "Noise suppression paused: CPU overloaded. Toggle it to retry.", .Warn
+	} else if len(m.notice) > 0 && kind == .Ok {
+		status, kind = m.notice, .Warn
 	}
 	dot := kind == .Ok ? th.green : (kind == .Warn ? th.amber : th.red)
 	fill_circle(ui.c, (RX + 20) * ui.s, sy * ui.s, 4 * ui.s, dot)
@@ -162,8 +165,6 @@ panel_escape :: proc "contextless" (p: ^Panel) -> bool {
 	if p.page != .Main { p.page = .Main; return true }
 	return false
 }
-
-// ---------------------------------------------------------------------------
 
 @(private)
 page_main :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, cap_anchor, play_anchor: Rect) -> bool {
@@ -399,8 +400,6 @@ meter_advance :: proc(p: ^Panel, s: dsp.Chain_Stats, dt: f32) {
 		if p.peak_hold <= 0 do p.peak_db = max(p.peak_db - fall, METER_DB_MIN)
 	}
 }
-
-// ---------------------------------------------------------------------------
 
 // Fixed-point text without strconv's forced '+' sign.
 num_text :: proc(buf: []u8, v: f32, decimals: int) -> string {

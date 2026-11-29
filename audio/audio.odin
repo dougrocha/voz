@@ -136,9 +136,7 @@ engine_stop :: proc(e: ^Engine) {
 	e.has_dev = false
 }
 
-// ---------------------------------------------------------------------------
 // miniaudio callbacks
-// ---------------------------------------------------------------------------
 
 @(private)
 data_callback :: proc "c" (dev: ^ma.device, output, input: rawptr, frames: u32) {

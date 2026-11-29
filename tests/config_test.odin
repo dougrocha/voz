@@ -13,7 +13,7 @@ config_round_trip :: proc(t: ^testing.T) {
 	a.params.comp_ratio = 2.5
 	config.name_set(&a.devices.capture, "Microphone (USB Audio — Ünïcode)")
 	config.name_set(&a.devices.playback, "CABLE Input (VB-Audio Virtual Cable)")
-	a.hotkeys[.Toggle_Bypass] = {mods = 0x4006, vk = 0x42}
+	a.hotkeys[.Toggle_Bypass] = {mods = {.Ctrl, .Shift}, key = .B}
 	a.start_with_windows = true
 
 	buf: [config.MAX_FILE]u8
@@ -122,7 +122,6 @@ eq1_db = +9
 eq2_kind = high_shelf
 playback_device = AORUS FO27Q2 (NVIDIA High Definition Audio)
 capture_device = Mic #2
-hotkey_toggle_bypass_vk = 66
 close_quits = true
 `
 	config.config_parse(text, &c)
@@ -132,7 +131,6 @@ close_quits = true
 	testing.expect(t, c.params.eq[2].kind == .High_Shelf)
 	testing.expect_value(t, config.name_string(&c.devices.playback), "AORUS FO27Q2 (NVIDIA High Definition Audio)")
 	testing.expect_value(t, config.name_string(&c.devices.capture), "Mic #2")
-	testing.expect(t, c.hotkeys[.Toggle_Bypass].vk == 66)
 }
 
 @(test)
@@ -149,4 +147,33 @@ config_writes_toml :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(out, "\nhz = 80 "), "numbers without a + sign")
 	testing.expect(t, strings.contains(out, `capture = "a\"b\\c\u0001"`), "strings escaped")
 	testing.expect(t, !strings.contains(out, "= +") && !strings.contains(out, "= -0 "), "no + signs or -0")
+}
+
+@(test)
+hotkeys_as_text :: proc(t: ^testing.T) {
+	hk, ok := config.hotkey_parse(" ctrl + Shift+b ")
+	testing.expect(t, ok && hk == config.Hotkey{{.Ctrl, .Shift}, .B})
+	hk, ok = config.hotkey_parse("Cmd+Option+F9")
+	testing.expect(t, ok && hk == config.Hotkey{{.Super, .Alt}, .F9})
+	hk, ok = config.hotkey_parse("MediaPlayPause")
+	testing.expect(t, ok && hk == config.Hotkey{{}, .Media_Play_Pause})
+	hk, ok = config.hotkey_parse("")
+	testing.expect(t, ok && hk.key == .None, "empty is unbound")
+	for bad in ([]string{"Ctrl+Shift", "Ctrl+A+B", "Ctrl+Nope", "+"}) {
+		_, ok = config.hotkey_parse(bad)
+		testing.expectf(t, !ok, "%q should not parse", bad)
+	}
+
+	buf: [64]u8
+	testing.expect_value(t, config.hotkey_format({{.Alt, .Ctrl}, .Page_Up}, buf[:]), "Ctrl+Alt+PageUp")
+
+	c := config.config_default()
+	config.config_parse("[hotkeys]\ntoggle_bypass = \"Ctrl+Alt+M\"  # mute-ish\n", &c)
+	testing.expect(t, c.hotkeys[.Toggle_Bypass] == config.Hotkey{{.Ctrl, .Alt}, .M})
+	config.config_parse("[hotkeys]\ntoggle_bypass = \"Ctrl+Bogus\"\n", &c)
+	testing.expect(t, c.hotkeys[.Toggle_Bypass].key == .M, "a bad shortcut keeps the old one")
+
+	out: [config.MAX_FILE]u8
+	n := config.config_format(&c, out[:])
+	testing.expect(t, strings.contains(string(out[:n]), `toggle_bypass = "Ctrl+Alt+M"`))
 }
