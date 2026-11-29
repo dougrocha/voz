@@ -87,7 +87,7 @@ main :: proc() {
 		}
 		switch shot.mon {
 		case 1: model.monitor.status = "On"
-		case 2: model.monitor.status, model.monitor.status_kind = "Not VB-Cable: calls hear you twice.", .Warn
+		case 2: model.monitor.status, model.monitor.status_kind = "That is VB-Cable, so calls would hear it. Pick headphones.", .Warn
 		}
 		// Settle the meter on a talking level.
 		for i in 0 ..< 40 {

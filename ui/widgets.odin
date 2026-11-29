@@ -38,7 +38,7 @@ theme_make :: proc "contextless" (dark: bool) -> Theme {
 			bg = rgb(14, 15, 18), card = rgb(23, 25, 29), card_line = rgb(31, 34, 39),
 			ctrl = rgb(35, 38, 44), ctrl_hover = rgb(43, 47, 54), ctrl_press = rgb(30, 33, 38),
 			popup = rgb(28, 31, 36), popup_line = rgb(46, 50, 57),
-			text = rgb(237, 238, 240), sub = rgb(160, 165, 174), faint = rgb(107, 112, 122), disabled = rgb(74, 78, 86),
+			text = rgb(237, 238, 240), sub = rgb(160, 165, 174), faint = rgb(107, 112, 122), disabled = rgb(92, 96, 105),
 			accent = rgb(228, 229, 226), accent_hover = rgb(250, 250, 248), on_accent = rgb(17, 18, 21),
 			knob = rgb(242, 242, 245), track = rgb(44, 48, 55),
 			meter_bg = rgb(11, 12, 14),
@@ -199,7 +199,7 @@ back_header :: proc(ui: ^Ui, id: u32, x, cy: f32, title: string) -> bool {
 	it := interact(ui, id, {x, cy - 16, 32, 32})
 	if it.hover do fill_rrect(ui.c, S(ui, {x, cy - 16, 32, 32}), CTRL_RADIUS * ui.s, th.ctrl_hover)
 	chevron_left(ui.c, (x + 16) * ui.s, cy * ui.s, 5 * ui.s, 1.6 * ui.s, th.text)
-	label(ui, &ui.f.strong, x + 42, cy, title, th.text)
+	label(ui, &ui.f.title, x + 40, cy, title, th.text)
 	return it.clicked
 }
 

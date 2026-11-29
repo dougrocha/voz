@@ -716,7 +716,7 @@ monitor_target :: proc(app: ^App) -> (dev: ^audio.Device_Info, why: string) {
 	dev = len(saved) > 0 ? audio.device_find(devs, saved) : audio.device_default(devs)
 	if dev == nil do return nil, len(saved) > 0 ? "Not connected." : "No output device."
 	name := audio.device_name(dev)
-	if audio.is_cable_input(name) do return nil, "Not VB-Cable: calls hear you twice."
+	if audio.is_cable_input(name) do return nil, "That is VB-Cable, so calls would hear it. Pick headphones."
 	if name == config.name_string(&app.open_playback) do return nil, "That's voz's own output."
 	return dev, ""
 }

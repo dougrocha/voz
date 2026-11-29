@@ -38,10 +38,10 @@ page_monitor :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool {
 	card(ui, {RX, y, RW, 132})
 	changed |= switch_row(ui, Ctl(monitor_id(.On)), RX, RW, y + 26, "Hear yourself", mm.on)
 
-	// Words only when something is wrong.
+	// Words only when something is wrong, on their own line under the card.
 	if mm.on^ && mm.status_kind != .Ok && len(mm.status) > 0 {
 		ink := mm.status_kind == .Warn ? th.amber : th.red
-		label(ui, &ui.f.caption, RX + RW - 64, y + 26, mm.status, ink, .Right, RW - 210)
+		label(ui, &ui.f.caption, RX + 16, y + 132 + 18, mm.status, ink, .Left, RW - 32)
 	}
 
 	anchor := monitor_anchor(RX, RW)

@@ -1,18 +1,10 @@
 package ui
 
-import "core:os"
 import stbtt "vendor:stb/truetype"
 
-// The system UI font, read once on the first fonts_init (at startup, before allocation is locked).
-when ODIN_OS == .Windows {
-	@(private) FONT_REGULAR  :: "C:/Windows/Fonts/segoeui.ttf"
-	@(private) FONT_SEMIBOLD :: "C:/Windows/Fonts/seguisb.ttf"
-} else {
-	@(private) FONT_REGULAR  :: "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-	@(private) FONT_SEMIBOLD :: "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-}
-
-@(private) font_regular, font_semibold: []u8
+// Mona Sans, compiled in. OFL; see fonts/OFL.txt.
+@(private, rodata) FONT_REGULAR  := #load("fonts/MonaSans-Regular.ttf")
+@(private, rodata) FONT_SEMIBOLD := #load("fonts/MonaSans-SemiBold.ttf")
 
 Font_Impl :: struct {
 	info:  stbtt.fontinfo,
@@ -21,17 +13,12 @@ Font_Impl :: struct {
 
 // Sets up every font for DPI scale s. Call again on a DPI change, then reset the glyph cache.
 fonts_init :: proc(f: ^Fonts, s: f32) {
-	if font_regular == nil {
-		font_regular, _ = os.read_entire_file(FONT_REGULAR, context.allocator)
-		font_semibold, _ = os.read_entire_file(FONT_SEMIBOLD, context.allocator)
-		if font_semibold == nil do font_semibold = font_regular
-	}
-	font_init(&f.body,         1, font_regular,  14 * s)
-	font_init(&f.strong,       2, font_semibold, 14 * s)
-	font_init(&f.caption,      3, font_regular,  12 * s)
-	font_init(&f.small,        4, font_regular,  10.5 * s)
-	font_init(&f.small_strong, 5, font_semibold, 10.5 * s)
-	font_init(&f.title,        6, font_semibold, 15 * s)
+	font_init(&f.body,         1, FONT_REGULAR,  14 * s)
+	font_init(&f.strong,       2, FONT_SEMIBOLD, 14 * s)
+	font_init(&f.caption,      3, FONT_REGULAR,  12 * s)
+	font_init(&f.small,        4, FONT_REGULAR,  10.5 * s)
+	font_init(&f.small_strong, 5, FONT_SEMIBOLD, 10.5 * s)
+	font_init(&f.title,        6, FONT_SEMIBOLD, 15 * s)
 }
 
 @(private)
