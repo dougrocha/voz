@@ -149,6 +149,8 @@ KEYS := [?]Setting{
 	{.Monitor, "volume_db", .F32,  MO + offset_of(Monitor_Choice, volume_db), "-40 .. 6", ""},
 
 	{.Hotkeys, "toggle_bypass", .Hotkey, HK + uintptr(Hotkey_Action.Toggle_Bypass) * size_of(Hotkey), "bypass on / off", ""},
+	{.Hotkeys, "toggle_mute",   .Hotkey, HK + uintptr(Hotkey_Action.Toggle_Mute) * size_of(Hotkey),   "mute on / off", ""},
+	{.Hotkeys, "push_to_talk",  .Hotkey, HK + uintptr(Hotkey_Action.Push_To_Talk) * size_of(Hotkey),  "when set: muted except while held", ""},
 
 	{.App, "start_minimized",    .Bool, offset_of(Config, start_minimized),    "start hidden in the tray", "start_minimized"},
 	{.App, "close_quits",        .Bool, offset_of(Config, close_quits),        "false: closing keeps voz in the tray", "close_quits"},

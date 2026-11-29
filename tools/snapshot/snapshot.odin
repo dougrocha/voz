@@ -19,18 +19,29 @@ main :: proc() {
 	scale: f32 = 2
 	if len(os.args) > 2 do scale, _ = strconv.parse_f32(os.args[2])
 
-	Shot :: struct { name: string, dark: bool, page: ui.Page, popup: ui.Popup, hover: [2]f32, mon: int } // mon: 0 off, 1 playing, 2 refused
+	Shot :: struct {
+		name: string, dark: bool, page: ui.Page, popup: ui.Popup, hover: [2]f32,
+		mon: int, // 0 off, 1 playing, 2 refused
+		shortcuts: bool, // bindings set, one taken
+		muted, capturing: bool, // capturing: Push to talk, Ctrl+Shift held
+	}
 	shots := []Shot{
-		{"main-dark", true, .Main, .None, {-1, -1}, 0},
-		{"main-light", false, .Main, .None, {-1, -1}, 0},
-		{"advanced-dark", true, .Advanced, .None, {-1, -1}, 0},
-		{"popup-light", false, .Main, .Playback, {400, 168}, 0},
-		{"popup-dark", true, .Main, .Capture, {400, 128}, 0},
-		{"monitor-dark", true, .Monitor, .None, {-1, -1}, 1},
-		{"monitor-light", false, .Monitor, .None, {-1, -1}, 1},
-		{"monitor-off-light", false, .Monitor, .None, {-1, -1}, 0},
-		{"monitor-warn-dark", true, .Monitor, .None, {-1, -1}, 2},
-		{"monitor-popup-dark", true, .Monitor, .Monitor, {420, 230}, 1},
+		{"main-dark", true, .Main, .None, {-1, -1}, 0, false, false, false},
+		{"main-light", false, .Main, .None, {-1, -1}, 0, false, false, false},
+		{"main-muted-dark", true, .Main, .None, {-1, -1}, 0, false, true, false},
+		{"advanced-dark", true, .Advanced, .None, {-1, -1}, 0, false, false, false},
+		{"popup-light", false, .Main, .Playback, {400, 168}, 0, false, false, false},
+		{"popup-dark", true, .Main, .Capture, {400, 128}, 0, false, false, false},
+		{"monitor-dark", true, .Monitor, .None, {-1, -1}, 1, false, false, false},
+		{"monitor-light", false, .Monitor, .None, {-1, -1}, 1, false, false, false},
+		{"monitor-off-light", false, .Monitor, .None, {-1, -1}, 0, false, false, false},
+		{"monitor-warn-dark", true, .Monitor, .None, {-1, -1}, 2, false, false, false},
+		{"monitor-popup-dark", true, .Monitor, .Monitor, {420, 230}, 1, false, false, false},
+		{"shortcuts-empty-dark", true, .Shortcuts, .None, {-1, -1}, 0, false, false, false},
+		{"shortcuts-dark", true, .Shortcuts, .None, {400, 236}, 0, true, false, false},
+		{"shortcuts-light", false, .Shortcuts, .None, {-1, -1}, 0, true, false, false},
+		{"shortcuts-capture-dark", true, .Shortcuts, .None, {-1, -1}, 0, true, false, true},
+		{"shortcuts-capture-light", false, .Shortcuts, .None, {-1, -1}, 0, true, false, true},
 	}
 	for shot in shots {
 		w, h := i32(ui.PANEL_W * scale + 0.5), i32(ui.PANEL_H * scale + 0.5)
@@ -54,6 +65,19 @@ main :: proc() {
 			params = &params, capture = capture, playback = playback,
 			capture_sel = 1, playback_sel = 0,
 			status = "Running  ·  48 kHz  ·  10 ms", status_kind = .Ok,
+			muted = shot.muted,
+		}
+		if shot.shortcuts {
+			model.hotkeys[.Toggle_Bypass] = {{.Ctrl, .Shift}, .B}
+			model.hotkeys[.Toggle_Mute] = {{.Ctrl, .Alt}, .M}
+			model.hotkeys[.Push_To_Talk] = {{}, .F13}
+			model.hotkey_taken[.Toggle_Bypass] = true
+			model.ptt = true
+		}
+		if shot.capturing {
+			panel.capturing, panel.capture_action = true, .Push_To_Talk
+			u.mods = {.Ctrl, .Shift}
+			panel.capture_refused = !shot.dark // light: after a bare letter was refused
 		}
 		mon_on := shot.mon != 0
 		mon_db := dsp.MONITOR_DB_DEFAULT

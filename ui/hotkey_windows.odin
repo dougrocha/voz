@@ -10,11 +10,16 @@ import "../config"
 @(private) MOD_WIN      :: 0x0008
 @(private) MOD_NOREPEAT :: 0x4000
 
-// Registers every bound shortcut. One another app already owns becomes the panel notice.
+// Registers every bound shortcut. One another app already owns is marked taken and becomes the
+// panel notice. Ends a push-to-talk press, since its key may have changed.
 @(private)
 hotkeys_register :: proc(app: ^App) {
+	hotkeys_unregister(app)
+	app.hotkeys_paused = false
 	app.notice_len = 0
-	for action in config.Hotkey_Action do win.UnregisterHotKey(app.hwnd, i32(action) + 1)
+	app.hotkey_taken = {}
+	app.ptt_held = false
+	win.KillTimer(app.hwnd, TIMER_PTT)
 	for hk, action in app.cfg.hotkeys {
 		vk := key_vk(hk.key)
 		if vk == 0 do continue
@@ -25,16 +30,79 @@ hotkeys_register :: proc(app: ^App) {
 		if .Super in hk.mods do mods |= MOD_WIN
 		if win.RegisterHotKey(app.hwnd, i32(action) + 1, mods, vk) do continue
 
+		app.hotkey_taken[action] = true
+		twice := false // voz.toml can give two actions the same keys; the panel can't
+		for other, a in app.cfg.hotkeys do if a < action && other == hk do twice = true
 		buf: [64]u8
 		n := copy(app.notice_buf[:], "Shortcut ")
-		n += copy(app.notice_buf[n:], config.hotkey_format(hk, buf[:]))
-		n += copy(app.notice_buf[n:], " is taken by another app; change it in voz.toml.")
+		n += copy(app.notice_buf[n:], hotkey_text(hk, buf[:]))
+		n += copy(app.notice_buf[n:], twice ? " is set twice in voz.toml." : " is taken by another app; pick another in Shortcuts.")
 		app.notice_len = n
 	}
 }
 
-// Windows virtual-key code, 0 for .None.
+// While the panel captures a new shortcut, so pressing a bound one records it instead of firing.
 @(private)
+hotkeys_pause :: proc(app: ^App) {
+	hotkeys_unregister(app)
+	app.hotkeys_paused = true
+	app.ptt_held = false
+	win.KillTimer(app.hwnd, TIMER_PTT)
+	publish(app)
+}
+
+@(private)
+hotkeys_unregister :: proc(app: ^App) {
+	for action in config.Hotkey_Action do win.UnregisterHotKey(app.hwnd, i32(action) + 1)
+}
+
+// Push-to-talk is on when its shortcut is registered. A taken one would leave voz muted for
+// good, so it doesn't count.
+@(private)
+ptt_mode :: proc(app: ^App) -> bool {
+	return app.cfg.hotkeys[.Push_To_Talk].key != .None && !app.hotkey_taken[.Push_To_Talk]
+}
+
+// RegisterHotKey reports key down only. Poll for the release while held, nothing otherwise.
+@(private)
+ptt_press :: proc(app: ^App) {
+	if app.ptt_held do return
+	app.ptt_held = true
+	publish(app)
+	win.SetTimer(app.hwnd, TIMER_PTT, PTT_POLL_MS, nil)
+	render(app, false)
+}
+
+@(private)
+ptt_poll :: proc(app: ^App) {
+	vk := key_vk(app.cfg.hotkeys[.Push_To_Talk].key)
+	if vk != 0 && u16(win.GetAsyncKeyState(i32(vk))) & 0x8000 != 0 do return
+	app.ptt_held = false
+	win.KillTimer(app.hwnd, TIMER_PTT)
+	publish(app)
+	render(app, false)
+}
+
+// The modifiers held right now, for a key message on this thread.
+@(private)
+mods_held :: proc() -> config.Hotkey_Mods {
+	down :: proc(vk: i32) -> bool { return u16(win.GetKeyState(vk)) & 0x8000 != 0 }
+	m: config.Hotkey_Mods
+	if down(win.VK_CONTROL) do m += {.Ctrl}
+	if down(win.VK_SHIFT) do m += {.Shift}
+	if down(win.VK_MENU) do m += {.Alt}
+	if down(win.VK_LWIN) || down(win.VK_RWIN) do m += {.Super}
+	return m
+}
+
+// The config key for a virtual-key code; .None for modifiers and keys voz doesn't name.
+vk_key :: proc(vk: u32) -> config.Key {
+	if vk == 0 do return .None
+	for k in config.Key do if key_vk(k) == vk do return k
+	return .None
+}
+
+// Windows virtual-key code, 0 for .None.
 key_vk :: proc(k: config.Key) -> u32 {
 	K :: config.Key
 	switch k {

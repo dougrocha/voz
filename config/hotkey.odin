@@ -5,7 +5,7 @@ import "core:strings"
 // Global shortcuts, written as text: "Ctrl+Shift+B", "Alt+F9", "MediaPlayPause", "" = unbound.
 // Keys and modifiers are platform neutral; each host maps them to its own codes.
 
-Hotkey_Action :: enum u8 { Toggle_Bypass }
+Hotkey_Action :: enum u8 { Toggle_Bypass, Toggle_Mute, Push_To_Talk }
 
 Hotkey_Mod :: enum u8 { Ctrl, Shift, Alt, Super } // Super: the Windows / Cmd key
 
@@ -108,4 +108,27 @@ hotkey_format :: proc(hk: Hotkey, buf: []u8) -> string {
 	}
 	n += copy(buf[n:], KEY_NAMES[hk.key])
 	return string(buf[:n])
+}
+
+// Whether hk may be a global shortcut. A key that types (letters, digits, punctuation, Space,
+// Enter, arrows, ...) needs Ctrl, Alt or Super, or every other app would lose it; Shift alone
+// isn't enough (Shift+A is a capital A). F-keys, media keys, Pause, Scroll Lock, Print Screen
+// and Insert may be bare. Alt+F4, Alt+Tab, Alt+Esc and Ctrl+Esc belong to the desktop.
+hotkey_bindable :: proc "contextless" (hk: Hotkey) -> bool {
+	if hk.mods == {.Alt} && (hk.key == .F4 || hk.key == .Tab || hk.key == .Escape) do return false
+	if hk.mods == {.Ctrl} && hk.key == .Escape do return false
+	#partial switch hk.key {
+	case .None:
+		return false
+	case .F1 ..= .F24, .Pause, .Scroll_Lock, .Print_Screen, .Insert,
+	     .Media_Play_Pause, .Media_Next, .Media_Prev, .Media_Stop, .Volume_Mute, .Volume_Up, .Volume_Down:
+		return true
+	}
+	return hk.mods - {.Shift} != {}
+}
+
+// Binds hk to action. Another action holding the same shortcut loses it.
+hotkey_assign :: proc "contextless" (hotkeys: ^[Hotkey_Action]Hotkey, action: Hotkey_Action, hk: Hotkey) {
+	if hk.key != .None do for &other, a in hotkeys do if a != action && other == hk do other = {}
+	hotkeys[action] = hk
 }

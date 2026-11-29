@@ -3,7 +3,6 @@ package ui
 import win "core:sys/windows"
 
 import "../config"
-import "../shared"
 
 // Picks up edits to voz.toml while voz runs. A thread blocks in ReadDirectoryChangesW on the
 // settings folder (no wakeups while nothing changes) and posts WM_APP_RELOAD; the window
@@ -90,14 +89,14 @@ reload_now :: proc(app: ^App) {
 	win.KillTimer(app.hwnd, TIMER_SAVE)
 	app.save_pending = false
 
-	shared.exchange_publish(app.exchange, app.cfg.params)
+	if old.hotkeys != fresh.hotkeys && !app.hotkeys_paused do hotkeys_register(app) // else when the capture ends
+	publish(app)
 	tray_tip(app)
 	if old.devices != fresh.devices && !reconcile(app) do retry_arm(app)
 	if old.monitor != fresh.monitor {
 		app.monitor_losses = 0
 		reconcile_monitor(app)
 	}
-	if old.hotkeys != fresh.hotkeys do hotkeys_register(app)
 	if old.start_with_windows != fresh.start_with_windows do autostart_apply(app)
 	render(app, false)
 }
