@@ -460,6 +460,7 @@ render :: proc(app: ^App, meter_tick: bool) {
 	if res.mute do set_mute(app, !app.muted)
 	if res.close_to_tray_flip { app.cfg.close_quits = !app.cfg.close_quits; arm_save(app); render(app, false) }
 	if res.autostart_flip { set_autostart(app, !app.cfg.start_with_windows); render(app, false) }
+	if res.open_config && app.cfg_path[0] != 0 do win.ShellExecuteW(nil, win.L("open"), cstring16(&app.cfg_path[0]), nil, nil, win.SW_SHOWNORMAL)
 	if res.hotkey_set {
 		config.hotkey_assign(&app.cfg.hotkeys, res.hotkey_action, res.hotkey)
 		arm_save(app)
@@ -726,7 +727,7 @@ monitor_target :: proc(app: ^App) -> (dev: ^audio.Device_Info, why: string) {
 	dev = len(saved) > 0 ? audio.device_find(devs, saved) : audio.device_default(devs)
 	if dev == nil do return nil, len(saved) > 0 ? "Not connected" : "No output device"
 	name := audio.device_name(dev)
-	if audio.is_cable_input(name) do return nil, "Monitor is VB-Cable, so calls hear it"
+	if audio.is_cable_input(name) do return nil, "Paused: monitor is VB-Cable, calls would hear you"
 	if name == config.name_string(&app.open_playback) do return nil, "That's voz's own output"
 	return dev, ""
 }

@@ -60,7 +60,7 @@ eq_graph :: proc(ui: ^Ui, r: Rect, pr: ^dsp.Params, sel: ^int) -> (changed: bool
 	for &b, i in pr.eq {
 		if b.kind == .Off do continue
 		x, y := freq_x(r, b.freq_hz), gain_y(r, b.gain_db)
-		it := interact(ui, u32(Ctl.EQ0) + u32(i), {x - NODE_R - 4, y - NODE_R - 4, 2 * NODE_R + 8, 2 * NODE_R + 8})
+		it := interact(ui, u32(Ctl.EQ0) + u32(i), {x - NODE_R - 8, y - NODE_R - 8, 2 * NODE_R + 16, 2 * NODE_R + 16})
 		if it.hover || it.held do sel^ = i
 		// Double-click puts the band back to its default.
 		if it.hover && ui.double && reset_live != nil {
@@ -84,7 +84,7 @@ eq_graph :: proc(ui: ^Ui, r: Rect, pr: ^dsp.Params, sel: ^int) -> (changed: bool
 	p := S(ui, r)
 	if cl := ui.c.clip; p.x >= f32(cl.x1) || p.x + p.w <= f32(cl.x0) || p.y >= f32(cl.y1) || p.y + p.h <= f32(cl.y0) do return // a meter tick: nothing here to repaint
 	fill_rrect(ui.c, p, CTRL_RADIUS * s, th.meter_bg)
-	grid  := mix(th.meter_bg, th.text, th.dark ? 0.05 : 0.07)
+	grid  := mix(th.meter_bg, th.text, th.dark ? 0.035 : 0.05)
 	major := mix(th.meter_bg, th.text, th.dark ? 0.10 : 0.13)
 	for f in ([?]f32{50, 200, 500, 2000, 5000}) do fill_rect(ui.c, {math.round(freq_x(r, f) * s), p.y, 1, p.h}, grid)
 	for f, i in ([?]f32{100, 1000, 10_000}) {
@@ -94,10 +94,13 @@ eq_graph :: proc(ui: ^Ui, r: Rect, pr: ^dsp.Params, sel: ^int) -> (changed: bool
 	}
 	for db in ([?]f32{-6, 6}) do fill_rect(ui.c, {p.x, math.round(gain_y(r, db) * s), p.w, 1}, grid)
 	y0 := math.round(gain_y(r, 0) * s)
-	fill_rect(ui.c, {p.x, y0, p.w, 1}, major)
-	label(ui, &ui.f.small, r.x + 6, gain_y(r, 6) - 7, "+6 dB", th.sub)
-	label(ui, &ui.f.small, r.x + 6, gain_y(r, -6) + 7, "−6", th.sub)
-	label(ui, &ui.f.small, r.x + 6, y0 / s - 7, "0", th.sub)
+	fill_rect(ui.c, {p.x, y0, p.w, max(math.round(1.5 * s), 1)}, major) // the cut/boost line, heavier than the grid
+	// Every label just above its line; +12 and −12 sit on the edges.
+	label(ui, &ui.f.small, r.x + 8, r.y + 10, "+12 dB", th.sub)
+	label(ui, &ui.f.small, r.x + 8, gain_y(r, 6) - 8, "+6", th.sub)
+	label(ui, &ui.f.small, r.x + 8, y0 / s - 8, "0", th.sub)
+	label(ui, &ui.f.small, r.x + 8, gain_y(r, -6) - 8, "−6", th.sub)
+	label(ui, &ui.f.small, r.x + 8, r.y + r.h - 10, "−12", th.sub)
 
 	// The curve: one response sample per physical column, filled toward 0 dB, then stroked.
 	// The heights are kept from frame to frame: they only change with the bands, the high-pass
@@ -146,7 +149,7 @@ eq_graph :: proc(ui: ^Ui, r: Rect, pr: ^dsp.Params, sel: ^int) -> (changed: bool
 		// The selected band is solid; the others are rings.
 		fill_circle(ui.c, cx, cy, (NODE_R + 1.5) * s, th.meter_bg)
 		fill_circle(ui.c, cx, cy, NODE_R * s, th.accent)
-		if !active do fill_circle(ui.c, cx, cy, (NODE_R - 1.5) * s, th.meter_bg)
+		if !active do fill_circle(ui.c, cx, cy, (NODE_R - 2) * s, th.meter_bg) // a 2 px ring, so it doesn't look disabled
 		label(ui, &ui.f.small_strong, cx / s, cy / s, BAND_NUMS[i], active ? th.on_accent : th.text, .Center)
 	}
 	return
@@ -181,15 +184,15 @@ eq_readout :: proc(ui: ^Ui, x, cy: f32, b: dsp.EQ_Band, index: int) {
 		n += copy(field[n:], num_text(num[:], hz, 0))
 		n += copy(field[n:], " Hz")
 	}
-	pair(ui, x + 128, cy, "Freq", string(field[:n]))
+	pair(ui, x + 112, cy, "Freq", string(field[:n]))
 
 	n = 0
 	if b.gain_db > 0 do n += copy(field[n:], "+")
 	n += copy(field[n:], num_text(num[:], b.gain_db, 1))
 	n += copy(field[n:], " dB")
-	pair(ui, x + 228, cy, "Gain", string(field[:n]))
+	pair(ui, x + 216, cy, "Gain", string(field[:n]))
 
-	pair(ui, x + 328, cy, b.kind == .Peaking ? "Width" : "Slope", num_text(num[:], b.q, b.kind == .Peaking ? 1 : 2))
+	pair(ui, x + 322, cy, b.kind == .Peaking ? "Q" : "Slope", num_text(num[:], b.q, b.kind == .Peaking ? 1 : 2))
 }
 // Position of f along the graph's log axis, 0..1.
 log_pos :: proc "contextless" (f: f32) -> f32 {

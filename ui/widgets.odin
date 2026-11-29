@@ -37,10 +37,10 @@ theme_make :: proc "contextless" (dark: bool) -> Theme {
 			dark = true,
 			bg = rgb(14, 15, 18), card = rgb(23, 25, 29), card_line = rgb(31, 34, 39),
 			ctrl = rgb(35, 38, 44), ctrl_hover = rgb(43, 47, 54), ctrl_press = rgb(30, 33, 38),
-			popup = rgb(52, 55, 64), popup_line = rgb(92, 97, 108),
+			popup = rgb(52, 55, 64), popup_line = rgb(108, 113, 124),
 			text = rgb(237, 238, 240), sub = rgb(160, 165, 174), faint = rgb(107, 112, 122), disabled = rgb(100, 104, 113),
 			accent = rgb(228, 229, 226), accent_hover = rgb(250, 250, 248), on_accent = rgb(17, 18, 21),
-			knob = rgb(242, 242, 245), track = rgb(44, 48, 55),
+			knob = rgb(242, 242, 245), track = rgb(58, 62, 71),
 			meter_bg = rgb(11, 12, 14),
 			green = rgb(91, 228, 155), red = rgb(239, 68, 68), amber = rgb(255, 181, 71),
 			close_hover = rgb(229, 56, 76),
@@ -56,7 +56,7 @@ theme_make :: proc "contextless" (dark: bool) -> Theme {
 		accent = rgb(46, 47, 52), accent_hover = rgb(70, 72, 78), on_accent = rgb(255, 255, 255),
 		knob = rgb(255, 255, 255), track = rgb(222, 224, 229),
 		meter_bg = rgb(236, 237, 240),
-		green = rgb(24, 168, 102), red = rgb(220, 38, 38), amber = rgb(217, 138, 0),
+		green = rgb(24, 168, 102), red = rgb(220, 38, 38), amber = rgb(166, 102, 0), // dark enough to read as text on white
 		close_hover = rgb(229, 56, 76),
 		shadow = Color(0x28000000),
 	}
@@ -171,7 +171,7 @@ slider :: proc(ui: ^Ui, id: u32, r: Rect, v: ^f32, lo, hi, step: f32, enabled :=
 	rad: f32 = it.held || it.hover ? THUMB + 1 : THUMB
 	if enabled do fill_shadow(ui.c, S(ui, {tx - rad, cy - rad + 1, 2 * rad, 2 * rad}), rad * ui.s, 3 * ui.s, th.shadow)
 	if !th.dark do fill_circle(ui.c, tx * ui.s, cy * ui.s, (rad + 1) * ui.s, enabled ? mix(th.card, th.text, 0.3) : th.track) // a rim, or white on white vanishes
-	fill_circle(ui.c, tx * ui.s, cy * ui.s, rad * ui.s, enabled ? (ui.quiet ? mix(th.knob, th.card, 0.45) : th.knob) : th.track)
+	fill_circle(ui.c, tx * ui.s, cy * ui.s, rad * ui.s, enabled && !ui.quiet ? th.knob : mix(th.knob, th.card, th.dark ? 0.6 : 0.2)) // dimmed, never gone
 	return changed
 }
 
@@ -264,7 +264,10 @@ list_popup :: proc(ui: ^Ui, id: u32, anchor: Rect, items: []string, sel: int, sc
 	}
 
 	p := S(ui, r)
-	fill_shadow(ui.c, {p.x, p.y + 6 * ui.s, p.w, p.h}, 6 * ui.s, 16 * ui.s, th.shadow)
+	// Dim what's behind, so the list sits above the page and nothing half-shows under its edge.
+	fill_rect(ui.c, S(ui, {0, 0, PANEL_W, PANEL_H}), th.dark ? Color(0x73000000) : Color(0x1F000000))
+	stroke_rrect(ui.c, S(ui, anchor), CTRL_RADIUS * ui.s, max(1, ui.s), mix(th.popup, th.text, 0.45)) // the field it came from
+	fill_shadow(ui.c, {p.x, p.y + 6 * ui.s, p.w, p.h}, 6 * ui.s, 20 * ui.s, th.dark ? Color(0xD0000000) : th.shadow)
 	fill_rrect(ui.c, p, 6 * ui.s, th.popup)
 	stroke_rrect(ui.c, p, 6 * ui.s, max(1, ui.s), th.popup_line)
 

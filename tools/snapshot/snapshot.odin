@@ -94,7 +94,7 @@ main :: proc() {
 		switch shot.mon {
 		case 1: model.monitor.status = "On"
 		case 2:
-			model.monitor.status, model.monitor.status_kind = "Monitor is VB-Cable, so calls hear it", .Warn
+			model.monitor.status, model.monitor.status_kind = "Paused: monitor is VB-Cable, calls would hear you", .Warn
 			model.monitor.devices[0], model.monitor.sel = "Default (VB-Cable)", 0
 		}
 		// Settle the meter on a talking level.
