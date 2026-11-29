@@ -15,7 +15,7 @@ METER_DB_MIN :: f32(-60)
 CLIP_WARN_DB :: f32(-3)
 HEADER       :: 44
 
-Page :: enum u8 { Main, Advanced }
+Page :: enum u8 { Main, Advanced, Monitor, Shortcuts }
 Popup :: enum u8 { None, Capture, Playback }
 
 Ctl :: enum u32 {
@@ -32,7 +32,10 @@ Ctl :: enum u32 {
 	Gate_Release, Comp_Attack, Comp_Release,
 	Gate_Voice, Voice_Thresh,
 	Limiter_On, Limiter_Ceiling,
-	Popup_Items = 1000, // + item index
+	Monitor_Nav, Shortcuts_Nav,
+	Popup_Items    = 1000, // + item index
+	Monitor_Base   = 2000, // page_monitor.odin: its own ids are Monitor_Base + n
+	Shortcuts_Base = 3000, // page_shortcuts.odin: Shortcuts_Base + n
 }
 
 Panel :: struct {
@@ -102,6 +105,10 @@ panel_frame :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model) -> (res: Panel_Result) 
 		res.params |= page_main(ui, p, m, RX, RW, cap_anchor, play_anchor)
 	case .Advanced:
 		res.params |= page_advanced(ui, p, m, RX, RW)
+	case .Monitor:
+		res.params |= page_monitor(ui, p, m, RX, RW)
+	case .Shortcuts:
+		res.params |= page_shortcuts(ui, p, m, RX, RW)
 	}
 
 	// Status line. An overload suspension outranks "Running".
@@ -209,9 +216,10 @@ page_main :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, cap_anchor, 
 	changed |= slider_row(ui, .Output_Gain, RX, RW, y + 138, "Output gain", &pr.output_gain_db, -24, 24, 0.5, " dB")
 	y += 164 + 8
 
-	if nav_card(ui, u32(Ctl.Advanced), {RX, y, RW, 48}, "Advanced", "EQ, high-pass, timing") {
-		p.page = .Advanced
-	}
+	NW := (RW - 16) / 3
+	if nav_card(ui, u32(Ctl.Advanced), {RX, y, NW, 48}, "Advanced", "") do p.page = .Advanced
+	if nav_card(ui, u32(Ctl.Monitor_Nav), {RX + NW + 8, y, NW, 48}, "Monitor", "") do p.page = .Monitor
+	if nav_card(ui, u32(Ctl.Shortcuts_Nav), {RX + 2 * (NW + 8), y, NW, 48}, "Shortcuts", "") do p.page = .Shortcuts
 	return changed
 }
 
