@@ -11,6 +11,20 @@ EQ_DB    :: f32(12) // the graph spans ±EQ_DB, the same range the config allows
 @(private) PEAK_Q_MIN, PEAK_Q_MAX   :: f32(0.3), f32(8)
 @(private) SHELF_S_MIN, SHELF_S_MAX :: f32(0.3), f32(1) // shelf slope above 1 overshoots
 @(private) NODE_R :: 8
+@(private) EQ_CURVE_COLS :: 2048
+
+// The curve as last drawn: one height per physical column, and what it was worked out from.
+Eq_Curve :: struct {
+	ok:    bool,
+	eq:    [dsp.EQ_BANDS]dsp.EQ_Band,
+	hp_on: bool,
+	hp_hz: f32,
+	r:     Rect,
+	s:     f32,
+	cols:  int,
+	y:     [EQ_CURVE_COLS]f32,
+}
+
 @(private, rodata) BAND_NUMS := [dsp.EQ_BANDS]string{"1", "2", "3", "4"}
 @(private, rodata) DECADE_LABELS := [3]string{"100", "1k", "10k"}
 
@@ -85,22 +99,42 @@ eq_graph :: proc(ui: ^Ui, r: Rect, pr: ^dsp.Params, sel: ^int) -> (changed: bool
 	label(ui, &ui.f.small, r.x + 6, gain_y(r, -6) + 7, "−6", th.sub)
 
 	// The curve: one response sample per physical column, filled toward 0 dB, then stroked.
+	// The heights are kept from frame to frame: they only change with the bands, the high-pass
+	// or the graph's place, and each one costs a sin and a log per band.
+	kept := &ui.eq_curve
+	fresh := kept.ok && kept.eq == pr.eq && kept.hp_on == pr.highpass_on && kept.hp_hz == pr.highpass_hz && kept.r == r && kept.s == s
 	coefs: [dsp.EQ_BANDS + 1]dsp.Biquad_Coefs
 	n := 0
-	for b in pr.eq do if c, on := dsp.band_coefs(FS, b); on { coefs[n] = c; n += 1 }
-	if pr.highpass_on { coefs[n] = dsp.coefs_highpass(FS, pr.highpass_hz, 0.7071); n += 1 }
+	if !fresh {
+		for b in pr.eq do if c, on := dsp.band_coefs(FS, b); on { coefs[n] = c; n += 1 }
+		if pr.highpass_on { coefs[n] = dsp.coefs_highpass(FS, pr.highpass_hz, 0.7071); n += 1 }
+		kept.cols = 0
+	}
 
 	top, bot := p.y + 2 * s, p.y + p.h - 2 * s
 	fill_col := with_alpha(th.accent, th.dark ? 0.08 : 0.07)
 	px, py: f32
+	col := 0
 	for x := p.x; x < p.x + p.w; x += 1 {
-		f := x_freq(r, (x + 0.5) / s)
-		db: f32 = 0
-		for c in coefs[:n] do db += dsp.biquad_db(c, FS, f)
-		y := clamp(gain_y(r, db) * s, top, bot)
+		y: f32
+		if col < kept.cols {
+			y = kept.y[col]
+		} else {
+			f := x_freq(r, (x + 0.5) / s)
+			db: f32 = 0
+			for c in coefs[:n] do db += dsp.biquad_db(c, FS, f)
+			y = clamp(gain_y(r, db) * s, top, bot)
+			if !fresh && col < EQ_CURVE_COLS do kept.y[col] = y
+		}
+		col += 1
 		fill_rect(ui.c, {x, min(y, y0), 1, abs(y - y0)}, fill_col)
 		if x > p.x do stroke_line(ui.c, px, py, x + 0.5, y, 2 * s, th.accent)
 		px, py = x + 0.5, y
+	}
+	if !fresh {
+		kept.eq, kept.hp_on, kept.hp_hz, kept.r, kept.s = pr.eq, pr.highpass_on, pr.highpass_hz, r, s
+		kept.cols = col
+		kept.ok = col <= EQ_CURVE_COLS // a wider graph than that is worked out every frame
 	}
 
 	for b, i in pr.eq {

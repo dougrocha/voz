@@ -93,6 +93,8 @@ Ui :: struct {
 	active:   u32,  // widget holding the mouse
 	blocked:  bool, // a popup owns input; base widgets don't react
 	cursor:   Cursor,
+
+	eq_curve: Eq_Curve, // the EQ graph's curve, kept between frames
 }
 
 // Logical to physical.

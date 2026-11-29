@@ -73,3 +73,13 @@ Wayland host. To render the window to PNGs:
 ```
 odin run tools/snapshot -o:speed -- <out_dir> [scale]
 ```
+
+To compare two folders of those PNGs pixel for pixel, and to time the DSP chain, the UI and startup:
+
+```
+odin run tools/pixdiff -o:speed -- <dir_a> <dir_b>
+odin run tools/bench -o:speed
+```
+
+`bench dump <file>` writes the chain's output for a fixed input and `bench check <file>` compares another
+build against it, bit for bit.

@@ -140,6 +140,30 @@ gate_block :: proc "contextless" (g: ^Gate, block: []f32) {
 	gain, hold_left := g.gain, g.hold_left
 	// Voice mode with no speech: nothing can open the gate this block (raise thr past any sample).
 	if g.voice_mode && !g.voice_open do thr = max(f32)
+
+	// Settled open: one more step toward 1 leaves the gain where it is, and the hold never runs
+	// out in this block, so every sample gets the same gain. Only the hold counter needs a pass.
+	open_c := 1 > gain ? att : rel
+	if 1 + open_c * (gain - 1) == gain {
+		h := hold_left
+		ran_out: i32
+		for s in block {
+			h = abs(s) > thr ? hold : h - 1
+			ran_out |= h
+		}
+		if ran_out >= 0 {
+			scale(block, gain)
+			g.hold_left = h
+			return
+		}
+	}
+	// Settled closed, and nothing in the block opens it.
+	closed_c := floor > gain ? att : rel
+	if hold_left == 0 && floor + closed_c * (gain - floor) == gain && !any_above(block, thr) {
+		scale(block, gain)
+		return
+	}
+
 	for &s in block {
 		target := floor
 		if abs(s) > thr {
@@ -167,6 +191,21 @@ Compressor :: struct {
 	env:          f32, // linear peak envelope
 	gain:         f32, // linear gain applied at end of last sub-block
 	gr_db:        f32, // last computed gain reduction, for meters
+	makeup_lin:   f32, // db_to_lin(makeup_db): the gain while nothing is over the threshold
+	quiet_env:    f32, // an envelope under this is under the threshold for certain; -1 = never
+}
+
+// Margin between quiet_env and the threshold: far more than log10 and pow can be off by.
+@(private) COMP_QUIET_MARGIN_DB :: 0.01
+
+@(private)
+compressor_set :: proc "contextless" (c: ^Compressor, thresh_db, ratio, makeup_db: f32) {
+	c.threshold_db = thresh_db
+	c.slope        = 1 - 1 / max(ratio, 1)
+	c.makeup_db    = makeup_db
+	c.makeup_lin   = db_to_lin(makeup_db)
+	// lin_to_db floors at -180 dB, so a threshold near that can't use the shortcut.
+	c.quiet_env    = thresh_db > -170 ? db_to_lin(thresh_db - COMP_QUIET_MARGIN_DB) : -1
 }
 
 compressor_block :: proc "contextless" (c: ^Compressor, block: []f32) {
@@ -183,6 +222,24 @@ compressor_block :: proc "contextless" (c: ^Compressor, block: []f32) {
 			env = x + k * (env - x)
 		}
 		if env < DENORMAL_EPS do env = 0
+
+		// Clearly under the threshold: no reduction, so the target is the makeup gain and the
+		// log and pow below would only arrive at the same numbers.
+		if env < c.quiet_env {
+			c.gr_db = 0
+			target := c.makeup_lin
+			if gain == target {
+				scale(sub, gain)
+				continue
+			}
+			step := (target - gain) / f32(len(sub))
+			for &s in sub {
+				gain += step
+				s *= gain
+			}
+			gain = target
+			continue
+		}
 
 		// One log + one pow per sub-block.
 		over   := lin_to_db(env) - c.threshold_db
@@ -216,6 +273,15 @@ Limiter :: struct {
 
 limiter_block :: proc "contextless" (l: ^Limiter, block: []f32) {
 	ceil, rel, g := l.ceiling, l.rel, l.gain
+	// Nothing over the ceiling and the gain has finished recovering: one gain for the block.
+	if len(block) > 0 && !any_above(block, ceil) {
+		idle: f32 = 1 < g ? 1 : 1 + rel * (g - 1)
+		if idle == g {
+			scale(block, g)
+			l.gr_db = -lin_to_db(min(1, g))
+			return
+		}
+	}
 	low: f32 = 1
 	for &s in block {
 		x := abs(s)
@@ -244,13 +310,15 @@ ns_block :: proc "contextless" (ch: ^Chain, block: []f32) {
 		x, wet: [RNNOISE_FRAME]f32
 		for v, i in frame do x[i] = v * 32768 // RNNoise works on int16-scaled floats
 		vad := rnnoise_process_frame(ch.ns, &wet[0], &x[0])
+		// pos only ever advances by whole frames, so the delay line never wraps inside one.
+		delay := ch.ns_dry[pos:][:RNNOISE_FRAME]
 		for &v, i in frame {
-			dry := ch.ns_dry[pos]
-			ch.ns_dry[pos] = v
-			pos += 1
-			if pos == NS_DELAY do pos = 0
+			dry := delay[i]
+			delay[i] = v
 			v = dry + (wet[i] * (1.0 / 32768) - dry) * mix
 		}
+		pos += RNNOISE_FRAME
+		if pos == NS_DELAY do pos = 0
 		ch.vad = vad
 		// Hysteresis so a word doesn't flutter the gate: open at thr, close below half of it.
 		g := &ch.gate
@@ -345,13 +413,6 @@ chain_reset_state :: proc "contextless" (ch: ^Chain) {
 	ch.in_peak, ch.out_peak = 0, 0
 }
 
-@(private)
-block_peak :: #force_inline proc "contextless" (block: []f32) -> f32 {
-	p: f32
-	for s in block do p = max(p, abs(s))
-	return p
-}
-
 // In place, mono. len(block) <= MAX_BLOCK.
 chain_process :: proc "contextless" (ch: ^Chain, block: []f32) {
 	if ch.bypass {
@@ -360,30 +421,18 @@ chain_process :: proc "contextless" (ch: ^Chain, block: []f32) {
 		return
 	}
 
-	ig := ch.input_gain
-	p: f32
-	for &s in block {
-		s *= ig
-		p = max(p, abs(s))
-	}
-	ch.in_peak = p
+	ch.in_peak = gain_peak(block, ch.input_gain)
 
 	if ch.highpass_on do biquad_block(&ch.highpass, block)
 	if ch.ns_run      do ns_block(ch, block)
 	if ch.gate_on     do gate_block(&ch.gate, block)
-	for i in 0 ..< ch.eq_count do biquad_block(&ch.eq[ch.eq_active[i]], block)
+	eq_block(ch, block)
 	if ch.comp_on     do compressor_block(&ch.comp, block)
 
-	og := ch.output_gain
-	for &s in block do s *= og
+	scale(block, ch.output_gain)
 	if ch.limiter_on do limiter_block(&ch.limiter, block)
 	mute_block(ch, block)
-	p = 0
-	for &s in block {
-		s = clamp(s, -1, 1)
-		p = max(p, abs(s))
-	}
-	ch.out_peak = p
+	ch.out_peak = clamp_peak(block)
 }
 
 chain_stats :: proc "contextless" (ch: ^Chain) -> Chain_Stats {

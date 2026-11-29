@@ -43,6 +43,7 @@ Engine :: struct {
 	chain:     dsp.Chain,    // audio thread only (UI touches it only while stopped)
 	ns:        ^dsp.Denoise_State, // RNNoise, created once; nil if the CPU lacks AVX2/FMA
 	tsc_hz:    u64,          // cycle counter rate, 0 if unknown (guard disabled)
+	tsc_from:  Tsc_Reading,  // first of the two readings tsc_hz is measured from
 	cycle_budget: f64,       // cycles per frame allowed (OVERLOAD_FRACTION of real time)
 	over_count: u32,         // audio thread only
 	period_frames: u32,      // of the open duplex device
@@ -62,12 +63,36 @@ engine_running :: proc(e: ^Engine) -> bool {
 	return e.has_dev && engine_state(e) == .Running && ma.device_get_state(&e.device) == .started
 }
 
+// The cycle counter's rate, for the overload guard, from two readings of it and the clock some
+// time apart. The first is taken at init and the second when the device first starts, so the
+// time between them is startup work that happens anyway instead of a sleep.
+Tsc_Reading :: struct {
+	taken:  bool,
+	tick:   time.Tick,
+	cycles: i64,
+}
+
+TSC_MEASURE_MIN :: 2 * time.Millisecond // the clock steps in 100 ns: 0.005% at worst
+
+tsc_mark :: proc "contextless" (e: ^Engine) {
+	if !time.has_invariant_tsc() do return // the guard stays off
+	e.tsc_from = {true, time.tick_now(), intrinsics.read_cycle_counter()}
+}
+
+tsc_measure :: proc "contextless" (e: ^Engine) {
+	if e.tsc_hz != 0 || !e.tsc_from.taken do return
+	for time.tick_since(e.tsc_from.tick) < TSC_MEASURE_MIN do intrinsics.cpu_relax()
+	ns := time.duration_nanoseconds(time.tick_since(e.tsc_from.tick))
+	cycles := intrinsics.read_cycle_counter() - e.tsc_from.cycles
+	e.tsc_hz = u64(u128(cycles) * 1_000_000_000 / u128(ns))
+}
+
 engine_init :: proc(e: ^Engine, x: ^shared.Param_Exchange, m: ^shared.Meters) -> bool {
 	e.exchange, e.meters = x, m
 	monitor_set_volume(e, dsp.MONITOR_DB_DEFAULT)
 	// RNNoise is built for AVX2+FMA; without them, noise suppression is unavailable.
 	if f := info.cpu_features(); .avx2 in f && .fma in f do e.ns = dsp.rnnoise_create(nil)
-	if hz, ok := time.tsc_frequency(50 * time.Millisecond); ok do e.tsc_hz = hz
+	tsc_mark(e)
 	backends := [1]ma.backend{.wasapi}
 	if ma.context_init(&backends[0], 1, nil, &e.ctx) != .SUCCESS do return false
 	e.has_ctx = true
@@ -130,6 +155,7 @@ engine_start :: proc(e: ^Engine, capture, playback: ^ma.device_id, period_frames
 	// device_start publishes these writes to the audio thread.
 	p, _ := shared.exchange_acquire(e.exchange)
 	dsp.chain_init(&e.chain, p, dsp.SAMPLE_RATE, e.ns)
+	tsc_measure(e)
 	e.cycle_budget = f64(e.tsc_hz) / dsp.SAMPLE_RATE * OVERLOAD_FRACTION
 	e.over_count = 0
 
