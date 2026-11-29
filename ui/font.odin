@@ -1,10 +1,26 @@
 package ui
 
+import "core:os"
 import stbtt "vendor:stb/truetype"
 
-// Mona Sans, compiled in. OFL; see fonts/OFL.txt.
-@(private, rodata) FONT_REGULAR  := #load("fonts/MonaSans-Regular.ttf")
-@(private, rodata) FONT_SEMIBOLD := #load("fonts/MonaSans-SemiBold.ttf")
+// The system UI font: Segoe UI Variable on Windows 11, Segoe UI before that. It can't be
+// shipped, so it's read from the fonts folder once. Weights come from separate files because
+// stb_truetype only draws a variable font's default instance.
+@(private) FONT_FILES_REGULAR  := [?]string{"C:/Windows/Fonts/SegUIVar.ttf", "C:/Windows/Fonts/segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"}
+@(private) FONT_FILES_SEMIBOLD := [?]string{"C:/Windows/Fonts/seguisb.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"}
+@(private) FONT_REGULAR, FONT_SEMIBOLD: []u8
+
+// Reads the font files. Call once before heap allocation is locked; fonts_init calls it if needed.
+fonts_load :: proc() {
+	if FONT_REGULAR != nil do return
+	for path in FONT_FILES_REGULAR {
+		if data, err := os.read_entire_file(path, context.allocator); err == nil { FONT_REGULAR = data; break }
+	}
+	for path in FONT_FILES_SEMIBOLD {
+		if data, err := os.read_entire_file(path, context.allocator); err == nil { FONT_SEMIBOLD = data; break }
+	}
+	if FONT_SEMIBOLD == nil do FONT_SEMIBOLD = FONT_REGULAR
+}
 
 Font_Impl :: struct {
 	info:  stbtt.fontinfo,
@@ -13,6 +29,7 @@ Font_Impl :: struct {
 
 // Sets up every font for DPI scale s. Call again on a DPI change, then reset the glyph cache.
 fonts_init :: proc(f: ^Fonts, s: f32) {
+	fonts_load()
 	font_init(&f.body,         1, FONT_REGULAR,  14 * s)
 	font_init(&f.strong,       2, FONT_SEMIBOLD, 14 * s)
 	font_init(&f.caption,      3, FONT_REGULAR,  12 * s)

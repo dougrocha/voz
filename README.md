@@ -66,7 +66,7 @@ Tests (any OS, after `sh vendor/rnnoise/build_rnnoise.sh`): `odin test tests`
 Noise suppression is [RNNoise](https://gitlab.xiph.org/xiph/rnnoise) 0.2 (BSD-3), built for AVX2 (Haswell, Zen and
 newer). Older CPUs run without it.
 
-The panel in `ui/` is platform-neutral: it renders into a pixel buffer with Mona Sans compiled in ([OFL](ui/fonts/OFL.txt)), and
+The panel in `ui/` is platform-neutral: it renders into a pixel buffer with the system UI font (Segoe UI Variable on Windows 11), and
 draws its own title bar. `ui/ui_windows.odin` hosts it on Windows; Linux will get a
 Wayland host. To render the window to PNGs:
 

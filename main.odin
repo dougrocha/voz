@@ -42,6 +42,8 @@ main :: proc() {
 		return
 	}
 
+	ui.fonts_load() // reads the system font: must happen before the zero-heap rule below
+
 	// Debug builds enforce the zero-heap rule: any Odin allocation from here on panics.
 	when ODIN_DEBUG {
 		context.allocator      = mem.panic_allocator()
