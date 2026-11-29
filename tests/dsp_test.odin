@@ -304,3 +304,22 @@ ns_overload_suspends_until_reenabled :: proc(t: ^testing.T) {
 	p.ns_on = true;  dsp.chain_apply_params(&ch, &p, FS)
 	testing.expect(t, ch.ns_run && !ch.ns_suspended, "toggling it back on resumes")
 }
+
+// The EQ curve on the Advanced page draws biquad_db, so it has to match the filter design.
+@(test)
+biquad_response_matches_design :: proc(t: ^testing.T) {
+	FS :: f32(48_000)
+	peak := dsp.coefs_peaking(FS, 1000, 1, 6)
+	testing.expectf(t, abs(dsp.biquad_db(peak, FS, 1000) - 6) < 0.01, "peak gain at f0: %v", dsp.biquad_db(peak, FS, 1000))
+	testing.expect(t, abs(dsp.biquad_db(peak, FS, 20)) < 0.1, "peaking is flat far below f0")
+
+	shelf := dsp.coefs_high_shelf(FS, 8000, 1, 4)
+	testing.expect(t, abs(dsp.biquad_db(shelf, FS, 20_000) - 4) < 0.3, "high shelf reaches its gain")
+	testing.expect(t, abs(dsp.biquad_db(shelf, FS, 100)) < 0.05, "and is flat at the low end")
+
+	hp := dsp.coefs_highpass(FS, 80, 0.7071)
+	testing.expect(t, abs(dsp.biquad_db(hp, FS, 80) + 3.01) < 0.05, "Butterworth high-pass is -3 dB at cutoff")
+
+	_, on := dsp.band_coefs(FS, {kind = .Off})
+	testing.expect(t, !on)
+}

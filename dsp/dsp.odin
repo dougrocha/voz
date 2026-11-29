@@ -85,6 +85,27 @@ coefs_low_shelf :: proc "contextless" (fs, f0, slope, gain_db: f32) -> Biquad_Co
 	)
 }
 
+// Coefficients for one EQ band; ok = false when the band is off.
+band_coefs :: proc "contextless" (fs: f32, b: EQ_Band) -> (c: Biquad_Coefs, ok: bool) {
+	switch b.kind {
+	case .Off:        return {}, false
+	case .Peaking:    return coefs_peaking(fs, b.freq_hz, b.q, b.gain_db), true
+	case .Low_Shelf:  return coefs_low_shelf(fs, b.freq_hz, b.q, b.gain_db), true
+	case .High_Shelf: return coefs_high_shelf(fs, b.freq_hz, b.q, b.gain_db), true
+	}
+	return {}, false
+}
+
+// Magnitude response in dB at frequency f, from the coefficients. f64 because at low f the terms
+// nearly cancel (cos w ≈ 1) and f32 leaves only noise; this is for drawing, not the audio path.
+biquad_db :: proc "contextless" (c: Biquad_Coefs, fs, f: f32) -> f32 {
+	b0, b1, b2, a1, a2 := f64(c.b0), f64(c.b1), f64(c.b2), f64(c.a1), f64(c.a2)
+	phi := math.sin(math.PI * f64(f) / f64(fs)); phi *= phi // sin²(w/2)
+	num := (b0 + b1 + b2) * (b0 + b1 + b2) - 4 * (b0 * b1 + 4 * b0 * b2 + b1 * b2) * phi + 16 * b0 * b2 * phi * phi
+	den := (1 + a1 + a2) * (1 + a1 + a2) - 4 * (a1 + 4 * a2 + a1 * a2) * phi + 16 * a2 * phi * phi
+	return f32(10 * math.log10(max(num, 1e-20) / max(den, 1e-20)))
+}
+
 coefs_high_shelf :: proc "contextless" (fs, f0, slope, gain_db: f32) -> Biquad_Coefs {
 	A     := math.pow(f32(10), gain_db / 40)
 	w0    := 2 * math.PI * f0 / fs

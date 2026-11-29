@@ -123,12 +123,9 @@ chain_apply_params :: proc "contextless" (ch: ^Chain, p: ^Params, fs: f32) {
 
 	ch.eq_count = 0
 	for band, i in p.eq {
-		switch band.kind {
-		case .Off:        continue
-		case .Peaking:    ch.eq[i].coefs = coefs_peaking(fs, band.freq_hz, band.q, band.gain_db)
-		case .Low_Shelf:  ch.eq[i].coefs = coefs_low_shelf(fs, band.freq_hz, band.q, band.gain_db)
-		case .High_Shelf: ch.eq[i].coefs = coefs_high_shelf(fs, band.freq_hz, band.q, band.gain_db)
-		}
+		coefs, on := band_coefs(fs, band)
+		if !on do continue
+		ch.eq[i].coefs = coefs
 		ch.eq_active[ch.eq_count] = u8(i)
 		ch.eq_count += 1
 	}

@@ -43,6 +43,7 @@ Panel :: struct {
 	peak_db, peak_hold:   f32,
 	vad:          f32,  // < 0: RNNoise not running
 	ns_suspended: bool, // overload guard tripped (shown until the user re-enables)
+	eq_sel:       int,  // EQ band the Advanced page reads out
 }
 
 Panel_Model :: struct {
@@ -214,23 +215,32 @@ page_main :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32, cap_anchor, 
 
 @(private)
 page_advanced :: proc(ui: ^Ui, p: ^Panel, m: ^Panel_Model, RX, RW: f32) -> bool {
+	th := &ui.th
 	pr := m.params
 	changed := false
 	if back_header(ui, u32(Ctl.Back), RX, HEADER + 16, "Advanced") do p.page = .Main
 
-	ROW :: 32
+	ROW     :: 32
+	GRAPH_H :: 130
 	y: f32 = HEADER + 40
-	card(ui, {RX, y, RW, 6 * ROW + 12})
-	cy := y + 6 + ROW / 2
-	changed |= toggle(ui, u32(Ctl.Highpass_On), RX + 16, cy, "High-pass filter", &pr.highpass_on); cy += ROW
-	changed |= slider_row(ui, .Highpass_Hz, RX, RW, cy, "Cutoff", &pr.highpass_hz, 20, 300, 5, " Hz", pr.highpass_on); cy += ROW
-	for i in 0 ..< dsp.EQ_BANDS {
-		b := &pr.eq[i]
-		name: [24]u8
-		changed |= slider_row(ui, Ctl(int(Ctl.EQ0) + i), RX, RW, cy, eq_label(name[:], b), &b.gain_db, -12, 12, 0.5, " dB", b.kind != .Off)
-		cy += ROW
-	}
-	y += 6 * ROW + 12 + 8
+	card(ui, {RX, y, RW, 44 + GRAPH_H + 38})
+	cy := y + 24
+	changed |= toggle(ui, u32(Ctl.Highpass_On), RX + 16, cy, "High-pass", &pr.highpass_on)
+	hp_x := RX + 150
+	changed |= slider(ui, u32(Ctl.Highpass_Hz), {hp_x, cy - 12, RX + RW - 76 - hp_x, 24}, &pr.highpass_hz, 20, 300, 5, pr.highpass_on)
+	hz_num: [16]u8
+	hz: [24]u8
+	hn := copy(hz[:], num_text(hz_num[:], pr.highpass_hz, 0))
+	hn += copy(hz[hn:], " Hz")
+	label(ui, &ui.f.body, RX + RW - 16, cy, string(hz[:hn]), pr.highpass_on ? th.sub : th.disabled, .Right)
+
+	graph := Rect{RX + 12, y + 44, RW - 24, GRAPH_H}
+	if pr.eq[p.eq_sel].kind == .Off do for b, i in pr.eq do if b.kind != .Off { p.eq_sel = i; break }
+	changed |= eq_graph(ui, graph, pr, &p.eq_sel)
+	ry := graph.y + graph.h + 19
+	eq_readout(ui, RX + 16, ry, pr.eq[p.eq_sel], p.eq_sel)
+	label(ui, &ui.f.caption, RX + RW - 16, ry, "drag  ·  scroll for width", th.faint, .Right)
+	y += 44 + GRAPH_H + 38 + 8
 
 	card(ui, {RX, y, RW, 5 * ROW + 12})
 	cy = y + 6 + ROW / 2
@@ -398,25 +408,6 @@ num_text :: proc(buf: []u8, v: f32, decimals: int) -> string {
 	r := drop_negative_zero(math.round(v * k) / k)
 	s := strconv.write_float(buf, f64(r), 'f', decimals, 32)
 	return len(s) > 0 && s[0] == '+' ? s[1:] : s
-}
-
-eq_label :: proc(buf: []u8, b: ^dsp.EQ_Band) -> string {
-	num: [16]u8
-	hz := b.freq_hz
-	n := 0
-	if hz >= 1000 {
-		n += copy(buf[n:], num_text(num[:], hz / 1000, hz < 10000 && math.mod(hz, 1000) != 0 ? 1 : 0))
-		n += copy(buf[n:], " kHz")
-	} else {
-		n += copy(buf[n:], num_text(num[:], hz, 0))
-		n += copy(buf[n:], " Hz")
-	}
-	switch b.kind {
-	case .Low_Shelf:  n += copy(buf[n:], " low")
-	case .High_Shelf: n += copy(buf[n:], " high")
-	case .Peaking, .Off:
-	}
-	return string(buf[:n])
 }
 
 @(private)
