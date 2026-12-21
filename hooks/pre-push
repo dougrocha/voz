@@ -1,0 +1,6 @@
+#!/bin/sh
+while read -r _ commit _ _; do
+    case $commit in
+    *[!0]*) ./check.sh passed "$commit" || exit 1 ;;
+    esac
+done

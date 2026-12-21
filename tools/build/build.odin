@@ -51,6 +51,12 @@ run :: proc(command: ..string) -> bool {
 	return wait_err == nil && state.exit_code == 0
 }
 
+repository :: proc() -> string {
+	state, out, _, err := os.process_exec({command = {"git", "-C", ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir"}}, context.temp_allocator)
+	if err != nil || state.exit_code != 0 do return ROOT
+	return path(strings.trim_space(string(out)), "..")
+}
+
 // VOZ_VEIL is used as it stands, for working on veil and voz together. Otherwise a copy of the
 // pinned commit, so the build doesn't depend on what the checkout has out.
 veil_find :: proc() -> (dir: string, ok: bool) {
@@ -58,7 +64,7 @@ veil_find :: proc() -> (dir: string, ok: bool) {
 	dir = path(ROOT, "build/veil", VEIL_COMMIT[:12])
 	if os.is_dir(dir) do return dir, true
 
-	checkout := path(ROOT, "../veil")
+	checkout := path(repository(), "../veil")
 	if !os.is_dir(path(checkout, "src")) {
 		fmt.eprintfln("voz draws with veil, and there is no checkout at %s. Get it with:\n  git clone %s %s", checkout, VEIL_URL, checkout)
 		return

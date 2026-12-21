@@ -1,2 +1,4 @@
 *.bat text eol=crlf
 *.ttf binary
+check.sh text eol=lf
+hooks/* text eol=lf
