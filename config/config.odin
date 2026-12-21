@@ -1,5 +1,6 @@
 package config
 
+import "core:mem"
 import "core:strconv"
 import "core:strings"
 import "core:unicode/utf8"
@@ -189,6 +190,16 @@ EQ_KIND_NAMES := [dsp.EQ_Kind]string{
 	.Peaking    = "peaking",
 	.Low_Shelf  = "low_shelf",
 	.High_Shelf = "high_shelf",
+}
+
+// Carries the settings that differ between was and now over to c, leaving the rest of c alone.
+config_merge :: proc(c, was, now: ^Config) {
+	SIZE := [Kind]int{.Bool = size_of(bool), .F32 = size_of(f32), .EQ_Kind = size_of(dsp.EQ_Kind), .Name = size_of(Name), .Hotkey = size_of(Hotkey)}
+	for key in KEYS do for i in 0 ..< SECS[key.sec].count {
+		at := key.offset + uintptr(i) * SECS[key.sec].stride
+		a, b := rawptr(uintptr(was) + at), rawptr(uintptr(now) + at)
+		if mem.compare_ptrs(a, b, SIZE[key.kind]) != 0 do mem.copy(rawptr(uintptr(c) + at), b, SIZE[key.kind])
+	}
 }
 
 // Parse

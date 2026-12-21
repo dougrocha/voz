@@ -26,7 +26,7 @@ main :: proc() {
 
 	CreateMutexW(nil, false, "Local\\voz.single-instance")
 	if win.GetLastError() == win.ERROR_ALREADY_EXISTS {
-		if h := win.FindWindowW("voz", nil); h != nil do win.PostMessageW(h, ui.WM_APP_SHOW, 0, 0)
+		ui.show_running()
 		return
 	}
 

@@ -57,7 +57,6 @@ App :: struct {
 	taskbar_created: u32, // re-add the tray icon when Explorer restarts
 
 	using state: State, // what the window shows; repaint sends it
-	capturing: bool,    // the window is recording a shortcut
 
 	cfg_path:  config.Path,     // empty if %APPDATA% couldn't be resolved: never saves
 	cfg_disk:  config.Config,   // what voz.toml holds as far as voz knows: last read or written
@@ -73,7 +72,7 @@ App :: struct {
 	save_pending: bool,
 	retries_left: int,
 	retry_armed:  bool,
-	hotkeys_paused: bool, // unregistered while the panel captures a new shortcut
+	hotkeys_paused: bool, // unregistered while the window records a new one; see hotkeys_sync
 	ctx:       runtime.Context,
 }
 
@@ -202,12 +201,17 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 		view_gone(app)
 		return 0
 
+	case WM_APP_RECORDING:
+		hotkeys_sync(app)
+		return 0
+
 	case WM_APP_SHOW:
 		show_window(app, true)
 		return 0
 
 	case WM_APP_RELOAD:
 		win.SetTimer(hwnd, TIMER_RELOAD, RELOAD_MS, nil)
+		if app.save_pending do arm_save(app) // read the file before writing over it
 		return 0
 
 	case win.WM_HOTKEY:
@@ -244,38 +248,39 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 // Does what the user asked for in the window.
 @(private)
 edit_apply :: proc(app: ^App, e: ^Edit) {
-	res := &e.res
-	app.capturing = e.capturing
-	if res.params {
-		app.cfg.params = e.params
-		params_changed(app)
-	}
-	if res.mute do set_mute(app, !app.muted)
-	if res.close_to_tray_flip { app.cfg.close_quits = !app.cfg.close_quits; arm_save(app) }
-	if res.autostart_flip do set_autostart(app, !app.cfg.start_with_windows)
-	if res.open_config && app.cfg_path[0] != 0 do win.ShellExecuteW(nil, win.L("open"), cstring16(&app.cfg_path[0]), nil, nil, win.SW_SHOWNORMAL)
-	if res.hotkey_set {
-		config.hotkey_assign(&app.cfg.hotkeys, res.hotkey_action, res.hotkey)
-		arm_save(app)
-	}
-	capture_sync(app, res.hotkey_set)
-	if res.capture >= 0 || res.playback >= 0 {
-		if res.capture >= 0 do app.cfg.devices.capture = e.capture
-		if res.playback >= 0 do app.cfg.devices.playback = e.playback
-		if !reconcile(app) do retry_arm(app)
-		arm_save(app)
-	}
-	if res.monitor || res.monitor_dev >= 0 {
-		if res.monitor do app.cfg.monitor.on, app.cfg.monitor.volume_db = e.monitor_on, e.monitor_db
-		if res.monitor_dev >= 0 do app.cfg.monitor.device = e.monitor_dev
+	now := app.cfg
+	config.config_merge(&now, &e.was, &e.now)
+	if now != app.cfg do settings_edit(app, now)
+	if e.now_muted != e.was_muted do set_mute(app, e.now_muted)
+	if e.open_config && app.cfg_path[0] != 0 do win.ShellExecuteW(nil, win.L("open"), cstring16(&app.cfg_path[0]), nil, nil, win.SW_SHOWNORMAL)
+	// Last: closing can end voz.
+	if e.hide do show_window(app, false)
+	if e.close do close_window(app)
+}
+
+// Takes new settings and does all that follows from what changed, whether it came from the window,
+// the tray, a shortcut or voz.toml.
+@(private)
+settings_set :: proc(app: ^App, now: config.Config) {
+	old := app.cfg
+	app.cfg = now
+	hotkeys_sync(app, old.hotkeys != now.hotkeys)
+	publish(app)
+	tray_tip(app)
+	if old.devices != now.devices && !reconcile(app) do retry_arm(app)
+	if old.monitor != now.monitor {
 		app.monitor_losses = 0
 		reconcile_monitor(app)
-		arm_save(app)
 	}
-	// Last: these can end voz.
-	if res.hide do show_window(app, false)
-	if res.close do close_window(app)
+	if old.start_with_windows != now.start_with_windows do autostart_apply(app)
 	repaint(app)
+}
+
+// The same, for a change that voz.toml doesn't have yet.
+@(private)
+settings_edit :: proc(app: ^App, now: config.Config) {
+	settings_set(app, now)
+	arm_save(app)
 }
 
 // Closing hides voz to the tray, unless the user wants it to quit.
@@ -286,13 +291,9 @@ close_window :: proc(app: ^App) {
 }
 
 @(private)
-window_shown :: proc(app: ^App) -> bool {
-	return app.visible && !sync.atomic_load(&app.link.minimized)
-}
-
-@(private)
 show_window :: proc(app: ^App, show: bool) {
 	app.visible = show
+	hotkeys_sync(app)
 	if show {
 		app.front += 1
 		if !audio.engine_running(app.engine) && !reconcile(app) do retry_arm(app)
@@ -304,8 +305,6 @@ show_window :: proc(app: ^App, show: bool) {
 			view_failed()
 		}
 	} else {
-		app.capturing = false
-		capture_sync(app)
 		repaint(app)
 	}
 	health_timer(app)
@@ -444,13 +443,6 @@ monitor_lost :: proc(app: ^App) {
 	app.monitor_losses += 1
 }
 
-@(private)
-params_changed :: proc(app: ^App) {
-	publish(app)
-	tray_tip(app)
-	arm_save(app)
-}
-
 // Sends the params to the audio thread, with mute from the switch and push-to-talk.
 // Mute wins: holding push-to-talk doesn't unmute the Mute switch.
 @(private)
@@ -468,11 +460,11 @@ set_mute :: proc(app: ^App, on: bool) {
 	repaint(app)
 }
 
-// Shortcuts are unregistered while the panel captures one and registered again after, or
+// Shortcuts are unregistered while a window on screen records one, and registered again after, or
 // when a binding changed.
 @(private)
-capture_sync :: proc(app: ^App, changed := false) {
-	if app.capturing {
+hotkeys_sync :: proc(app: ^App, changed := false) {
+	if app.visible && sync.atomic_load(&app.link.live.recording) {
 		if !app.hotkeys_paused do hotkeys_pause(app)
 	} else if app.hotkeys_paused || changed {
 		hotkeys_register(app)
@@ -603,7 +595,7 @@ tray_menu :: proc(app: ^App, x, y: i32) {
 
 @(private)
 set_bypass :: proc(app: ^App, on: bool) {
-	app.cfg.params.bypass = on
-	params_changed(app)
-	repaint(app)
+	now := app.cfg
+	now.params.bypass = on
+	settings_edit(app, now)
 }

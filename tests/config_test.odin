@@ -32,6 +32,30 @@ config_round_trip :: proc(t: ^testing.T) {
 	testing.expectf(t, a == b, "round trip mismatch:\n%s", string(buf[:n]))
 }
 
+// The window changes one thing from a copy that is out of date: everything else stays as voz has it.
+@(test)
+config_merge_keeps_other_changes :: proc(t: ^testing.T) {
+	was := config.config_default()
+	c, now := was, was
+	c.params.bypass = true // a shortcut, meanwhile
+	c.params.eq[1].gain_db = 5
+	c.hotkeys[.Push_To_Talk] = {{}, .F13}
+
+	now.params.eq[1].freq_hz = 500
+	now.params.eq[3].kind = .Peaking
+	now.monitor.on = true
+	now.close_quits = !was.close_quits
+	now.hotkeys[.Toggle_Mute] = {{.Ctrl}, .M}
+	config.name_set(&now.devices.capture, "Yeti")
+
+	want := now
+	want.params.bypass = true
+	want.params.eq[1].gain_db = 5
+	want.hotkeys[.Push_To_Talk] = {{}, .F13}
+	config.config_merge(&c, &was, &now)
+	testing.expect(t, c == want)
+}
+
 @(test)
 config_ignores_junk_and_sanitizes :: proc(t: ^testing.T) {
 	c := config.config_default()

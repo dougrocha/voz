@@ -32,7 +32,7 @@ View :: struct {
 	front:     u32,    // the last state.front acted on
 	shown:     bool,
 	hidden_at: f64,
-	minimized: bool,
+	minimized: bool,   // as of the last tick
 	sys:       platform.Platform,
 	panel:     Panel,
 	meter_at:  f64,    // last meter reading
@@ -52,12 +52,13 @@ View :: struct {
 	gamma:     txt.Gamma,
 	gamma_monitor: rawptr,
 	out:       v.Frame_Out,
-	active:    bool,
 	dirty:     bool,
 	in_tick:   bool,
 	retry_at:  f64,
 	hash:      u64, // what the last frame drew, to skip one that looks the same
 }
+
+@(private) EXIT_NO_WINDOW :: 3
 
 // Shows the window until voz no longer wants it. Returns the process's exit code.
 view_run :: proc(handle: win.HANDLE) -> int {
@@ -69,7 +70,7 @@ view_run :: proc(handle: win.HANDLE) -> int {
 	panel_init(&w.panel)
 	w.panel.page = w.link.page
 	if !platform.init(&w.sys) || !view_make(w) do return EXIT_NO_WINDOW
-	sync.atomic_store(&w.link.window, win.HWND(w.window.hwnd))
+	sync.atomic_store(&w.link.live.window, win.HWND(w.window.hwnd))
 
 	for {
 		if platform.pump(&w.sys) do return 0
@@ -97,9 +98,13 @@ view_pull :: proc(w: ^View) {
 view_show :: proc(w: ^View) {
 	hwnd := win.HWND(w.window.hwnd)
 	w.front = w.state.front
-	view_capture_end(w) // hidden and shown again before we looked: voz has already ended it
 	if !w.shown {
 		w.shown = true
+		// A click that came as it was hiding isn't for now. It did lose focus and the pointer, and
+		// the theme may have changed.
+		platform.window_clear_events(w.window)
+		append(&w.window.events, input.Focus_Event{}, input.Mouse_Leave{})
+		w.look, w.gamma_monitor = platform.look(&w.sys), nil
 		view_wake(w)
 		view_frame(w) // the first frame, so it doesn't come up blank
 		platform.window_show(w.window, activate = true)
@@ -112,16 +117,17 @@ view_show :: proc(w: ^View) {
 view_hide :: proc(w: ^View) {
 	view_remember(w)
 	w.shown, w.hidden_at = false, platform.now()
-	view_capture_end(w)
+	w.panel.capturing = false // no frame will end it
+	view_recording(w)
 	platform.window_hide(w.window)
 }
 
-// Stops recording a shortcut where no frame will, and tells voz, which keeps the shortcuts off meanwhile.
+// Tells voz when recording a shortcut starts or ends: it keeps the global ones off meanwhile.
 @(private)
-view_capture_end :: proc(w: ^View) {
-	if !w.panel.capturing do return
-	w.panel.capturing = false
-	view_send(w, {res = PANEL_NOTHING})
+view_recording :: proc(w: ^View) {
+	if w.link.live.recording == w.panel.capturing do return
+	sync.atomic_store(&w.link.live.recording, w.panel.capturing)
+	win.PostMessageW(w.link.host, WM_APP_RECORDING, 0, 0)
 }
 
 @(private)
@@ -142,7 +148,6 @@ view_wake :: proc(w: ^View) {
 view_make :: proc(w: ^View) -> bool {
 	sys := &w.sys
 	w.look = platform.look(sys)
-	w.active = true
 
 	desc := platform.Window_Desc{
 		title   = "voz",
@@ -206,7 +211,7 @@ view_frame_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wp: win.WPARAM,
 		return hit == win.HTTOP ? win.HTCAPTION : hit // nothing to resize
 	case win.WM_SYSCOMMAND:
 		if wp & 0xFFF0 == win.SC_MINIMIZE { // from the taskbar: to the tray, like the button
-			view_send(w, {res = {capture = -1, playback = -1, monitor_dev = -1, hide = true}})
+			view_send(w, {hide = true})
 			return 0
 		}
 	case win.WM_NCLBUTTONDOWN, win.WM_NCRBUTTONDOWN:
@@ -254,8 +259,7 @@ view_tick :: proc(w: ^View) {
 	view_pull(w)
 	for event in w.window.events {
 		#partial switch e in event {
-		case input.Close_Event: view_send(w, {res = {capture = -1, playback = -1, monitor_dev = -1, close = true}})
-		case input.Focus_Event: w.active = e.focused
+		case input.Close_Event: view_send(w, {close = true})
 		case input.Theme_Event:
 			w.look = e.look
 			w.gamma_monitor = nil
@@ -263,9 +267,12 @@ view_tick :: proc(w: ^View) {
 	}
 	if w.window.minimized != w.minimized { // Win+D minimizes without WM_SYSCOMMAND
 		w.minimized = w.window.minimized
-		sync.atomic_store(&w.link.minimized, w.minimized)
-		if w.minimized do view_capture_end(w)
-		else do view_wake(w)
+		if w.minimized {
+			w.panel.capturing = false // no frame will end it
+			view_recording(w)
+		} else {
+			view_wake(w)
+		}
 	}
 	if !w.minimized {
 		now := platform.now()
@@ -281,13 +288,13 @@ view_frame :: proc(w: ^View) {
 	w.theme = theme_make(w.look.dark, w.look.reduce_motion)
 	w.dirty = false
 
+	was := w.state.cfg // the panel changes w.state in place
 	m := panel_model(w)
-	capturing := w.panel.capturing
 	res := PANEL_NOTHING
 	build :: proc(w: ^View, m: ^Panel_Model, res: ^Panel_Result, events: []input.Event, now: f64, again: bool) {
 		v.begin(&w.c, {
 			events = events, size = {f32(w.window.client.x), f32(w.window.client.y)}, scale = w.window.scale, now = now,
-			window_active = w.active, theme = &w.theme, reduce_motion = w.look.reduce_motion,
+			window_active = w.window.active, theme = &w.theme, reduce_motion = w.look.reduce_motion,
 			caret_blink_ms = w.look.caret_blink_ms, again = again,
 		}, &w.list)
 		panel_view(&w.c, &w.panel, m, res)
@@ -299,22 +306,30 @@ view_frame :: proc(w: ^View) {
 	view_dress(w)
 	w.retry_at = view_present(w) ? 0 : now + RETRY_S
 	w.link.page = w.panel.page
-	if res == PANEL_NOTHING && w.panel.capturing == capturing do return
+	view_recording(w) // before the edit, so a new shortcut is registered by the time that returns
+	if res == PANEL_NOTHING do return
 
-	e := Edit{res = res, params = w.state.cfg.params, monitor_on = w.state.cfg.monitor.on, monitor_db = w.state.cfg.monitor.volume_db}
-	if res.capture > 0 do config.name_set(&e.capture, m.capture[res.capture])
-	if res.playback > 0 do config.name_set(&e.playback, m.playback[res.playback])
-	if res.monitor_dev > 0 do config.name_set(&e.monitor_dev, m.monitor.devices[res.monitor_dev])
-	view_send(w, e)
+	cfg := &w.state.cfg
+	// Devices go by name: voz's lists may have changed since. The first entry is no name.
+	if i := res.capture; i >= 0 do config.name_set(&cfg.devices.capture, i > 0 ? m.capture[i] : "")
+	if i := res.playback; i >= 0 do config.name_set(&cfg.devices.playback, i > 0 ? m.playback[i] : "")
+	if i := res.monitor_dev; i >= 0 do config.name_set(&cfg.monitor.device, i > 0 ? m.monitor.devices[i] : "")
+	if res.hotkey_set do config.hotkey_assign(&cfg.hotkeys, res.hotkey_action, res.hotkey)
+	if res.close_to_tray_flip do cfg.close_quits = !cfg.close_quits
+	if res.autostart_flip do cfg.start_with_windows = !cfg.start_with_windows
+	view_send(w, {
+		was = was, now = cfg^, was_muted = w.state.muted, now_muted = w.state.muted != res.mute,
+		open_config = res.open_config, hide = res.hide, close = res.close,
+	})
 }
 
 @(private)
 view_send :: proc(w: ^View, e: Edit) {
 	e := e
-	e.capturing = w.panel.capturing
-	if e.res.hide || e.res.close do view_remember(w) // closing may end voz, and us with it
+	if e.hide || e.close do view_remember(w) // closing may end voz, and us with it
+	if e.open_config do foreground_pass(w.link.host) // or the editor it opens may stay behind us
 	edit_send(w.link, w.window.hwnd, &e)
-	w.dirty = true
+	w.seen, w.dirty = 0, true // show what voz made of it, even if that is nothing
 }
 
 @(private)

@@ -59,7 +59,7 @@ autostart_apply :: proc(app: ^App) {
 @(private)
 set_autostart :: proc(app: ^App, on: bool) {
 	when !config.AUTOSTART_ALLOWED do return
-	app.cfg.start_with_windows = on
-	autostart_apply(app)
-	arm_save(app)
+	now := app.cfg
+	now.start_with_windows = on
+	settings_edit(app, now)
 }

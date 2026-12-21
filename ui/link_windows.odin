@@ -6,27 +6,32 @@ import win "core:sys/windows"
 
 import "../audio"
 import "../config"
-import "../dsp"
 import "../shared"
 
 // voz runs as two processes. The first owns audio, the tray, shortcuts and settings, and stays at a
 // few MB. The second is the window, started only while one is wanted: a GPU driver takes a couple of
 // hundred MB and never leaves a process that loaded it. If the window crashes, your mic goes on.
 //
-// They share one block of memory, the Link. The first process puts what the window shows in it and
-// the audio thread its meters; the window sends what you changed back as an Edit (WM_COPYDATA).
+// They share one block of memory, the Link. Each fact in it belongs to one process; the other looks it
+// up when it needs it, or when a message says it changed, and keeps no copy to go by. The first owns
+// state, the window owns live. What you change in the window comes back as an Edit (WM_COPYDATA).
 
 Link :: struct {
 	host:   win.HWND,       // the first process's hidden window
-	window: win.HWND,       // the visible one, once it exists; atomic
 	seq:    u32,            // atomic; odd while state is being written
 	state:  State,
 	meters: shared.Meters,
+	live:   Live,
 	// The window's own, kept here so it reopens as you left it.
 	page:      Page,
 	placed:    bool,
 	corner:    [2]i32,
-	minimized: bool,        // atomic
+}
+
+// What the running window says about itself. Wiped when its process ends, however it ended.
+Live :: struct {
+	window:    win.HWND, // atomic; nil until it has opened
+	recording: bool,     // atomic; the panel is waiting for a shortcut, so the global ones must be off
 }
 
 // Everything the window shows, as plain data: it is copied between processes, so no pointers.
@@ -51,22 +56,21 @@ Line :: struct { len: u8, buf: [160]u8 }
 @(private) line_set  :: proc(l: ^Line, s: string) { l.len = u8(copy(l.buf[:], s)) }
 @(private) line_text :: proc(l: ^Line) -> string { return string(l.buf[:l.len]) }
 
-// What the user did in the window this frame. Devices go by name: the lists may have changed since.
+// What the user did in the window this frame. Settings go as before and after, so a change made in
+// the first process meanwhile (a shortcut, the tray menu, voz.toml) isn't undone by an old copy.
 @(private)
 Edit :: struct {
-	res:        Panel_Result,
-	params:     dsp.Params,
-	monitor_on: bool,
-	monitor_db: f32,
-	capture, playback, monitor_dev: config.Name, // "" for the first entry; see res for which changed
-	capturing:  bool,
+	was, now:             config.Config,
+	was_muted, now_muted: bool,
+	open_config:          bool, // show the config file
+	hide, close:          bool,
 }
 
-@(private) EDIT_TAG        :: 0x564F5A31 // WM_COPYDATA from us
-@(private) WINDOW_ARG      :: "--window "
-@(private) EXIT_NO_WINDOW  :: 3           // the window process couldn't open one
-@(private) WM_APP_STATE    :: win.WM_APP + 5 // to the window: wake up and look at the state
+@(private) EDIT_TAG         :: 0x564F5A31 // WM_COPYDATA from us
+@(private) WINDOW_ARG       :: "--window "
+@(private) WM_APP_STATE     :: win.WM_APP + 5 // to the window: wake up and look at the state
 @(private) WM_APP_VIEW_GONE :: win.WM_APP + 6 // to the host: the window process ended
+@(private) WM_APP_RECORDING :: win.WM_APP + 7 // to the host: look at live.recording
 
 // Missing from core:sys/windows.
 @(private) SMTO_ABORTIFHUNG      :: 0x0002
@@ -119,7 +123,7 @@ repaint :: proc(app: ^App) {
 	sync.atomic_add(&l.seq, 1)
 	l.state = app.state
 	sync.atomic_add(&l.seq, 1)
-	if w := sync.atomic_load(&l.window); w != nil do win.PostMessageW(w, WM_APP_STATE, 0, 0)
+	if w := sync.atomic_load(&l.live.window); w != nil do win.PostMessageW(w, WM_APP_STATE, 0, 0)
 }
 
 @(private)
@@ -143,8 +147,6 @@ view_start :: proc(app: ^App) -> bool {
 	si := win.STARTUPINFOW{cb = size_of(win.STARTUPINFOW)}
 	pi: win.PROCESS_INFORMATION
 	app.link.host = app.hwnd
-	sync.atomic_store(&app.link.minimized, false) // the last window may have crashed while minimized
-	sync.atomic_store(&app.link.window, nil)
 	if !win.CreateProcessW(win.wstring(&exe[0]), win.wstring(&cmd[0]), nil, nil, true, win.CREATE_SUSPENDED, nil, nil, &si, &pi) do return false
 	app.view_process, app.view_pid = pi.hProcess, pi.dwProcessId
 	repaint(app) // the state is there before it looks
@@ -163,23 +165,45 @@ view_gone :: proc(app: ^App) {
 	if app.view_process == nil do return
 	code: win.DWORD
 	win.GetExitCodeProcess(app.view_process, &code)
+	opened := app.link.live.window != nil
+	app.link.live = {}
 	UnregisterWait(app.view_wait)
 	win.CloseHandle(app.view_process)
 	app.view_process, app.view_wait, app.view_pid = nil, nil, 0
-	if app.capturing {
-		app.capturing = false
-		capture_sync(app)
-	}
+	hotkeys_sync(app)
 	if !app.visible do return
 	if code == 0 && view_start(app) do return // asked for again just as it was leaving
 	app.visible = false
 	health_timer(app)
-	if code == EXIT_NO_WINDOW || code == 0 do view_failed()
+	if !opened || code == 0 do view_failed()
 }
 
 @(private)
 view_failed :: proc() {
 	win.MessageBoxW(nil, "Couldn't open the window: it needs a graphics driver with Vulkan 1.3.\n\nYour mic is still being processed, and voz stays in the tray.", "voz", win.MB_ICONWARNING)
+}
+
+// The window is up where the user can see it. Windows knows best whether it is minimized.
+@(private)
+window_shown :: proc(app: ^App) -> bool {
+	return app.visible && !win.IsIconic(sync.atomic_load(&app.link.live.window))
+}
+
+// For a second launch: has the voz already running show its window. Windows lets the process you just
+// started come to the front, so that right goes along with the request.
+show_running :: proc() {
+	h := win.FindWindowW("voz", nil)
+	if h == nil do return
+	foreground_pass(h)
+	win.PostMessageW(h, WM_APP_SHOW, 0, 0)
+}
+
+// Lets the process behind hwnd come to the front. Windows heeds only the one the user is working in.
+@(private)
+foreground_pass :: proc(hwnd: win.HWND) {
+	pid: win.DWORD
+	win.GetWindowThreadProcessId(hwnd, &pid)
+	AllowSetForegroundWindow(pid)
 }
 
 // WM_COPYDATA: an Edit, if it is from our window.
@@ -232,7 +256,7 @@ state_pull :: proc(l: ^Link, s: ^State, seen: ^u32) -> bool {
 	}
 }
 
-// Returns once voz has acted on it, so the next state_pull has the outcome.
+// Returns once voz has acted on it, or after 5 s if it is stuck.
 @(private)
 edit_send :: proc(l: ^Link, from: rawptr, e: ^Edit) {
 	data := win.COPYDATASTRUCT{dwData = EDIT_TAG, cbData = size_of(Edit), lpData = e}

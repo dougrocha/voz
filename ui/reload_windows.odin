@@ -84,20 +84,7 @@ reload_now :: proc(app: ^App) {
 	if ok, found := config.config_read(&app.cfg_path, &fresh); !ok || !found do return
 	if fresh == app.cfg_disk do return                      // our own save, or nothing changed
 	app.cfg_disk = fresh
-
-	old := app.cfg
-	app.cfg = fresh
 	win.KillTimer(app.hwnd, TIMER_SAVE)
 	app.save_pending = false
-
-	if old.hotkeys != fresh.hotkeys && !app.hotkeys_paused do hotkeys_register(app) // else when the capture ends
-	publish(app)
-	tray_tip(app)
-	if old.devices != fresh.devices && !reconcile(app) do retry_arm(app)
-	if old.monitor != fresh.monitor {
-		app.monitor_losses = 0
-		reconcile_monitor(app)
-	}
-	if old.start_with_windows != fresh.start_with_windows do autostart_apply(app)
-	repaint(app)
+	settings_set(app, fresh)
 }
