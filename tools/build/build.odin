@@ -11,7 +11,7 @@ import "core:strings"
 //
 //	odin run tools/build -- <verb>
 
-VEIL_COMMIT :: "60ec87b2efca3256369a07a4d0c8c021642a5584"
+VEIL_COMMIT :: "bdf20b53428199d53909f75c941174ce405f98d1"
 VEIL_URL    :: "https://github.com/dougrocha/veil"
 VMA_VERSION :: "v3.3.0"
 VMA_LIB     :: "vma_windows_x86_64.lib"
