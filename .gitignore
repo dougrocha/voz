@@ -13,3 +13,6 @@ vendor/rnnoise/*.obj
 
 # tools/build: the pinned veil, its bindings and debug builds
 /build/
+
+# AI verification skills
+.claude/skills/verify-*/
