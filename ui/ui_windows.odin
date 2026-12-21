@@ -252,7 +252,14 @@ edit_apply :: proc(app: ^App, e: ^Edit) {
 	config.config_merge(&now, &e.was, &e.now)
 	if now != app.cfg do settings_edit(app, now)
 	if e.now_muted != e.was_muted do set_mute(app, e.now_muted)
-	if e.open_config && app.cfg_path[0] != 0 do win.ShellExecuteW(nil, win.L("open"), cstring16(&app.cfg_path[0]), nil, nil, win.SW_SHOWNORMAL)
+	if e.open_config && app.cfg_path[0] != 0 {
+		// Nothing writes the file until a setting changes.
+		if win.GetFileAttributesW(cstring16(&app.cfg_path[0])) == win.INVALID_FILE_ATTRIBUTES {
+			app.save_pending = true
+			save_now(app)
+		}
+		win.ShellExecuteW(nil, win.L("open"), cstring16(&app.cfg_path[0]), nil, nil, win.SW_SHOWNORMAL)
+	}
 	// Last: closing can end voz.
 	if e.hide do show_window(app, false)
 	if e.close do close_window(app)
