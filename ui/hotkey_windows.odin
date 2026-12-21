@@ -1,4 +1,4 @@
-package ui
+package voz_ui
 
 import win "core:sys/windows"
 
@@ -16,7 +16,7 @@ import "../config"
 hotkeys_register :: proc(app: ^App) {
 	hotkeys_unregister(app)
 	app.hotkeys_paused = false
-	app.notice_len = 0
+	app.notice = {}
 	app.hotkey_taken = {}
 	app.ptt_held = false
 	win.KillTimer(app.hwnd, TIMER_PTT)
@@ -34,10 +34,10 @@ hotkeys_register :: proc(app: ^App) {
 		twice := false // voz.toml can give two actions the same keys; the panel can't
 		for other, a in app.cfg.hotkeys do if a < action && other == hk do twice = true
 		buf: [64]u8
-		n := copy(app.notice_buf[:], "Shortcut ")
-		n += copy(app.notice_buf[n:], hotkey_text(hk, buf[:]))
-		n += copy(app.notice_buf[n:], twice ? " is set twice in voz.toml." : " is taken by another app; pick another in Shortcuts.")
-		app.notice_len = n
+		n := copy(app.notice.buf[:], "Shortcut ")
+		n += copy(app.notice.buf[n:], hotkey_text(hk, buf[:]))
+		n += copy(app.notice.buf[n:], twice ? " is set twice in voz.toml." : " is taken by another app; pick another in Settings.")
+		app.notice.len = u8(n)
 	}
 }
 
@@ -70,7 +70,7 @@ ptt_press :: proc(app: ^App) {
 	app.ptt_held = true
 	publish(app)
 	win.SetTimer(app.hwnd, TIMER_PTT, PTT_POLL_MS, nil)
-	render(app, false)
+	repaint(app)
 }
 
 @(private)
@@ -80,19 +80,7 @@ ptt_poll :: proc(app: ^App) {
 	app.ptt_held = false
 	win.KillTimer(app.hwnd, TIMER_PTT)
 	publish(app)
-	render(app, false)
-}
-
-// The modifiers held right now, for a key message on this thread.
-@(private)
-mods_held :: proc() -> config.Hotkey_Mods {
-	down :: proc(vk: i32) -> bool { return u16(win.GetKeyState(vk)) & 0x8000 != 0 }
-	m: config.Hotkey_Mods
-	if down(win.VK_CONTROL) do m += {.Ctrl}
-	if down(win.VK_SHIFT) do m += {.Shift}
-	if down(win.VK_MENU) do m += {.Alt}
-	if down(win.VK_LWIN) || down(win.VK_RWIN) do m += {.Super}
-	return m
+	repaint(app)
 }
 
 // The config key for a virtual-key code; .None for modifiers and keys voz doesn't name.

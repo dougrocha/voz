@@ -10,45 +10,46 @@ Path :: [PATH_MAX]u16
 
 @(private) KF_FLAG_DEFAULT :: 0
 
-// %APPDATA%\voz\voz.toml. Creates the directory. Returns false if the path doesn't fit.
+// %APPDATA%\voz\voz.toml, or voz.toml in VOZ_CONFIG_DIR when that is set, to try things without
+// touching your own settings. Creates the directory. Returns false if the path doesn't fit.
 config_path :: proc(out: ^Path) -> bool {
-	appdata: win.LPWSTR
-	rfid := win.FOLDERID_RoamingAppData
-	if win.SHGetKnownFolderPath(&rfid, KF_FLAG_DEFAULT, nil, &appdata) != 0 do return false
-	defer win.CoTaskMemFree(appdata)
-
-	n := 0
+	n := int(win.GetEnvironmentVariableW("VOZ_CONFIG_DIR", win.LPWSTR(&out[0]), PATH_MAX))
+	if n >= PATH_MAX do return false
 	put :: proc(out: ^Path, n: ^int, s: []u16) -> bool {
 		if n^ + len(s) >= PATH_MAX do return false
 		copy(out[n^:], s)
 		n^ += len(s)
 		return true
 	}
-	src := ([^]u16)(appdata)
-	l := 0
-	for src[l] != 0 do l += 1
-	ok := put(out, &n, src[:l])
-	ok &= put(out, &n, win.L("\\voz")[:4])
-	if !ok do return false
+	if n == 0 {
+		appdata: win.LPWSTR
+		rfid := win.FOLDERID_RoamingAppData
+		if win.SHGetKnownFolderPath(&rfid, KF_FLAG_DEFAULT, nil, &appdata) != 0 do return false
+		defer win.CoTaskMemFree(appdata)
+		src := ([^]u16)(appdata)
+		l := 0
+		for src[l] != 0 do l += 1
+		if !put(out, &n, src[:l]) || !put(out, &n, win.L("\\voz")[:4]) do return false
+	}
 	out[n] = 0
 	win.CreateDirectoryW(win.wstring(&out[0]), nil) // fails harmlessly if it exists
-	ok &= put(out, &n, win.L("\\voz.toml")[:9])
+	ok := put(out, &n, win.L("\\voz.toml")[:9])
 	out[n] = 0
 	return ok
 }
 
-// Applies the file at path onto out, with no migration. False if missing or unreadable.
-config_read :: proc(path: ^Path, out: ^Config) -> bool {
+// Applies the file at path onto out, with no migration. ok is false if it is missing or
+// unreadable; found is false if nothing in it was a setting.
+config_read :: proc(path: ^Path, out: ^Config) -> (ok, found: bool) {
 	h := win.CreateFileW(win.wstring(&path[0]), win.GENERIC_READ, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE | win.FILE_SHARE_DELETE, nil,
 		win.OPEN_EXISTING, win.FILE_ATTRIBUTE_NORMAL, nil)
-	if h == win.INVALID_HANDLE_VALUE do return false
+	if h == win.INVALID_HANDLE_VALUE do return
 	defer win.CloseHandle(h)
 
 	buf: [MAX_FILE]u8
 	got: win.DWORD
-	if !win.ReadFile(h, &buf[0], MAX_FILE, &got, nil) do return false
-	config_parse(string(buf[:got]), out)
-	return true
+	if !win.ReadFile(h, &buf[0], MAX_FILE, &got, nil) do return
+	return true, config_parse(string(buf[:got]), out)
 }
 
 // Writes voz.toml.tmp then renames over voz.toml, so a crash never leaves a torn file.

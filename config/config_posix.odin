@@ -38,17 +38,17 @@ config_path :: proc(out: ^Path) -> bool {
 	return ok
 }
 
-// Applies the file at path onto out, with no migration. False if missing or unreadable.
-config_read :: proc(path: ^Path, out: ^Config) -> bool {
+// Applies the file at path onto out, with no migration. ok is false if it is missing or
+// unreadable; found is false if nothing in it was a setting.
+config_read :: proc(path: ^Path, out: ^Config) -> (ok, found: bool) {
 	fd := posix.open(cstring(&path[0]), {})
-	if fd < 0 do return false
+	if fd < 0 do return
 	defer posix.close(fd)
 
 	buf: [MAX_FILE]u8
 	got := posix.read(fd, &buf[0], MAX_FILE)
-	if got < 0 do return false
-	config_parse(string(buf[:got]), out)
-	return true
+	if got < 0 do return
+	return true, config_parse(string(buf[:got]), out)
 }
 
 // Writes voz.toml.tmp then renames over voz.toml, so a crash never leaves a torn file.

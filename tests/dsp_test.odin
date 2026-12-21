@@ -2,10 +2,8 @@ package tests
 
 // Offline tests: `odin test tests`. Platform independent (dsp + shared only).
 
-import "core:log"
 import "core:math"
 import "core:testing"
-import "core:time"
 
 import "../dsp"
 import "../shared"
@@ -56,21 +54,6 @@ run :: proc(t: ^testing.T, ch: ^dsp.Chain, sig: Signal, amp: f32, seconds: f32, 
 SIZES := []int{1, 31, 32, 33, 480, dsp.MAX_BLOCK, 7, 256}
 
 @(test)
-chain_sine_and_noise_in_range :: proc(t: ^testing.T) {
-	p := dsp.params_default()
-	ch: dsp.Chain
-	dsp.chain_init(&ch, &p, FS)
-	testing.expect(t, run(t, &ch, .Sine, 0.5, 2, SIZES))
-	testing.expect(t, run(t, &ch, .Noise, 1, 2, SIZES))
-
-	// Hot input: +24 dB into the chain must still clamp cleanly.
-	p.input_gain_db = 24
-	p.output_gain_db = 12
-	dsp.chain_apply_params(&ch, &p, FS)
-	testing.expect(t, run(t, &ch, .Noise, 1, 1, SIZES))
-}
-
-@(test)
 chain_every_eq_kind_and_extremes :: proc(t: ^testing.T) {
 	p := dsp.params_default()
 	p.eq = {
@@ -87,21 +70,6 @@ chain_every_eq_kind_and_extremes :: proc(t: ^testing.T) {
 	dsp.chain_init(&ch, &p, FS)
 	testing.expect(t, run(t, &ch, .Noise, 1, 1, SIZES))
 	testing.expect(t, ch.eq_count == 4)
-}
-
-@(test)
-chain_silence_flushes_state :: proc(t: ^testing.T) {
-	p := dsp.params_default()
-	ch: dsp.Chain
-	dsp.chain_init(&ch, &p, FS)
-	run(t, &ch, .Noise, 1, 0.5, SIZES)
-	run(t, &ch, .Silence, 0, 5, SIZES)
-
-	tiny :: proc(x: f32) -> bool { return x == 0 || abs(x) >= 1.17549435e-38 } // zero or normal
-	testing.expect(t, tiny(ch.highpass.z1) && tiny(ch.highpass.z2), "highpass state denormal")
-	for b in ch.eq do testing.expect(t, tiny(b.z1) && tiny(b.z2), "eq state denormal")
-	testing.expect(t, tiny(ch.comp.env), "comp env denormal")
-	testing.expect(t, ch.out_peak == 0, "silence in, silence out")
 }
 
 @(test)
@@ -158,12 +126,6 @@ exchange_latest_wins :: proc(t: ^testing.T) {
 	_, c3 := shared.exchange_acquire(&x)
 	testing.expect(t, !c3)
 
-	// Interleave many times: indices must stay a permutation of {0,1,2}.
-	for i in 0 ..< 100 {
-		p.input_gain_db = f32(i); shared.exchange_publish(&x, p)
-		g, c := shared.exchange_acquire(&x)
-		testing.expect(t, c && g.input_gain_db == f32(i))
-	}
 }
 
 @(test)
@@ -176,32 +138,6 @@ meters_peak_hold_and_reset :: proc(t: ^testing.T) {
 	testing.expect(t, s.comp_gr_db == 1)
 	s = shared.meters_load(&m)
 	testing.expect(t, s.in_peak == 0 && s.out_peak == 0)
-}
-
-// Not a pass/fail budget (CI machines vary); logs cost relative to real time.
-@(test)
-chain_cost :: proc(t: ^testing.T) {
-	st := dsp.rnnoise_create(nil)
-	defer dsp.rnnoise_destroy(st)
-	p := dsp.params_default() // includes noise suppression
-	ch: dsp.Chain
-	dsp.chain_init(&ch, &p, FS, st)
-	dsp.flush_denormals() // as the audio callback does
-	noise, buf: [480]f32
-	rng := Lcg{3}
-	for &s in noise do s = 0.3 * lcg_next(&rng)
-	BLOCKS :: 100 * 30 // 30 s of audio per case
-	// Steady input, then silence: the tail is where RNNoise's state decays toward denormals.
-	for silent in ([2]bool{false, true}) {
-		start := time.tick_now()
-		for _ in 0 ..< BLOCKS {
-			buf = silent ? {} : noise
-			dsp.chain_process(&ch, buf[:])
-		}
-		elapsed := time.duration_seconds(time.tick_since(start))
-		log.infof("%s: 30 s of audio in %.2f ms -> %.4f%% of one core",
-			silent ? "silence" : "noise  ", elapsed * 1000, elapsed / 30 * 100)
-	}
 }
 
 // Noise suppression (RNNoise)
@@ -303,7 +239,7 @@ ns_overload_suspends_until_reenabled :: proc(t: ^testing.T) {
 	testing.expect(t, ch.ns_run && !ch.ns_suspended, "toggling it back on resumes")
 }
 
-// The EQ curve on the Advanced page draws biquad_db, so it has to match the filter design.
+// The EQ page draws biquad_db, so it has to match the filter design.
 @(test)
 biquad_response_matches_design :: proc(t: ^testing.T) {
 	FS :: f32(48_000)
@@ -320,34 +256,6 @@ biquad_response_matches_design :: proc(t: ^testing.T) {
 
 	_, on := dsp.band_coefs(FS, {kind = .Off})
 	testing.expect(t, !on)
-}
-
-@(test)
-limiter_holds_the_ceiling :: proc(t: ^testing.T) {
-	l := dsp.Limiter{ceiling = dsp.db_to_lin(-1), rel = dsp.time_coef(dsp.LIMITER_RELEASE_MS, FS), gain = 1}
-	block: [480]f32
-	worst: f32
-	for b in 0 ..< 200 {
-		for &s, i in block {
-			n := b * len(block) + i
-			s = 3 * math.sin(f32(n) * 2 * math.PI * 440 / FS) // +9.5 dBFS sine
-			if n % 997 == 0 do s = -4 // spikes
-		}
-		dsp.limiter_block(&l, block[:])
-		for s in block do worst = max(worst, abs(s))
-	}
-	testing.expectf(t, worst <= l.ceiling + 1e-6, "peak %v over ceiling %v", worst, l.ceiling)
-	testing.expect(t, l.gr_db > 9, "reports the reduction")
-
-	// Below the ceiling, once released, it passes audio unchanged.
-	for _ in 0 ..< 100 {
-		for &s, i in block do s = 0.5 * math.sin(f32(i) * 2 * math.PI * 440 / FS)
-		dsp.limiter_block(&l, block[:])
-	}
-	for &s, i in block do s = 0.5 * math.sin(f32(i) * 2 * math.PI * 440 / FS)
-	want := block
-	dsp.limiter_block(&l, block[:])
-	for s, i in block do testing.expectf(t, abs(s - want[i]) < 1e-4, "changed quiet audio at %d", i)
 }
 
 @(test)

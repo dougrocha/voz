@@ -1,4 +1,4 @@
-package ui
+package voz_ui
 
 import win "core:sys/windows"
 
@@ -16,16 +16,23 @@ foreign advapi32 {
 
 // The Run entry launches voz with this flag, so a login start goes straight to the tray.
 launched_to_tray :: proc() -> bool {
+	_, found := arg_find(TRAY_ARG)
+	return found
+}
+
+// What follows flag on the command line.
+@(private)
+arg_find :: proc(flag: string) -> (rest: []u16, found: bool) {
 	cmd := ([^]u16)(win.GetCommandLineW())
 	n := 0
 	for cmd[n] != 0 do n += 1
 	line := cmd[:n]
-	for i in 0 ..= len(line) - len(TRAY_ARG) {
+	for i in 0 ..= len(line) - len(flag) {
 		match := true
-		for c, j in transmute([]u8)string(TRAY_ARG) do if line[i + j] != u16(c) { match = false; break }
-		if match do return true
+		for c, j in transmute([]u8)flag do if line[i + j] != u16(c) { match = false; break }
+		if match do return line[i + len(flag):], true
 	}
-	return false
+	return nil, false
 }
 
 // Makes the HKCU Run entry match cfg.start_with_windows: written with this exe's current path

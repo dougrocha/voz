@@ -1,153 +1,174 @@
 package snapshot
 
 import "core:fmt"
+import "core:math"
 import "core:os"
 import "core:strconv"
-import "core:strings"
-import "core:time"
-import stbi "vendor:stb/image"
 
 import "../../dsp"
 import "../../ui"
+import vd "veil:draw"
+import vk "veil:graphics/backend"
+import "veil:input"
+import txt "veil:text"
+import v "veil:ui"
+import "veil:uitest"
+
+// Draws every page to PNGs through veil's real renderer, without a window or audio.
+
+FORMAT  :: vk.Format.Bgra8_Unorm
+SETTLED :: 1.0 // seconds between frames: every fade has ended
+
+Shot :: struct {
+	name:  string,
+	page:  ui.Page,
+	light: bool,
+	hover: [2]f32, // where the mouse is; 0, 0 for nowhere
+	click: bool,
+	monitor: enum { Off, Playing, Refused },
+	bound: bool, // shortcuts set, one taken by another app
+	muted, bypassed: bool,
+	keys:  []input.Key_Event,
+}
+
+SHIFT_B    := []input.Key_Event{{key = .Shift, down = true, mods = {.Shift}}, {key = .B, down = true, mods = {.Shift}}}
+CTRL_SHIFT := []input.Key_Event{{key = .Ctrl, down = true, mods = {.Ctrl}}, {key = .Shift, down = true, mods = {.Ctrl, .Shift}}}
+
+shots := []Shot{
+	{name = "main-dark"},
+	{name = "main-light", light = true},
+	{name = "main-muted-dark", muted = true},
+	{name = "main-ptt-light", light = true, bound = true},
+	{name = "main-bypassed-dark", bypassed = true},
+	{name = "main-link-hover-dark", hover = {250, 402}},
+	{name = "main-output-list-light", light = true, hover = {460, 140}, click = true},
+	{name = "main-microphone-list-dark", hover = {460, 100}, click = true},
+	{name = "monitor-dark", monitor = .Playing},
+	{name = "monitor-light", light = true, monitor = .Playing},
+	{name = "monitor-refused-dark", monitor = .Refused},
+	{name = "eq-dark", page = .EQ},
+	{name = "eq-light", page = .EQ, light = true},
+	{name = "advanced-dark", page = .Advanced},
+	{name = "advanced-light", page = .Advanced, light = true},
+	{name = "settings-dark", page = .Settings, bound = true, hover = {400, 176}},
+	{name = "settings-light", page = .Settings, light = true},
+	{name = "settings-capture-dark", page = .Settings, bound = true, hover = {400, 200}, click = true, keys = CTRL_SHIFT},
+	{name = "settings-refused-light", page = .Settings, bound = true, light = true, hover = {400, 200}, click = true, keys = SHIFT_B},
+}
+
+Stage :: struct {
+	c:     v.Context,
+	list:  vd.List,
+	theme: v.Theme,
+	panel: ui.Panel,
+	model: ui.Panel_Model,
+	size:  [2]f32,
+	scale: f32,
+	now:   f64,
+}
 
 main :: proc() {
 	if len(os.args) < 2 {
 		fmt.eprintln("usage: snapshot <out_dir> [scale]")
-		os.exit(1)
+		os.exit(2)
 	}
-	out_dir := os.args[1]
 	scale: f32 = 2
 	if len(os.args) > 2 do scale, _ = strconv.parse_f32(os.args[2])
+	os.make_directory_all(os.args[1])
 
-	Shot :: struct {
-		name: string, dark: bool, page: ui.Page, popup: ui.Popup, hover: [2]f32,
-		mon: int, // 0 off, 1 playing, 2 refused
-		shortcuts: bool, // bindings set, one taken
-		muted, capturing: bool, // capturing: Push to talk, Ctrl+Shift held
+	gpu: vk.Context
+	fonts: txt.System
+	renderer: vd.Renderer
+	loader, found := vk.vulkan_loader_win32()
+	if !found || !vk.instance_init(&gpu, {app_name = "voz snapshot", loader = loader}) || !vk.device_init(&gpu, {profile = .UI, prefer = .Low_Power}) {
+		fmt.eprintln("no Vulkan 1.3 device")
+		os.exit(1)
 	}
-	shots := []Shot{
-		{"main-dark", true, .Main, .None, {-1, -1}, 0, false, false, false},
-		{"main-light", false, .Main, .None, {-1, -1}, 0, false, false, false},
-		{"main-muted-dark", true, .Main, .None, {-1, -1}, 0, false, true, false},
-		{"advanced-dark", true, .Advanced, .None, {-1, -1}, 0, false, false, false},
-		{"eq-dark", true, .EQ, .None, {-1, -1}, 0, false, false, false},
-		{"eq-light", false, .EQ, .None, {-1, -1}, 0, false, false, false},
-		{"popup-light", false, .Main, .Playback, {400, 196}, 0, false, false, false},
-		{"popup-dark", true, .Main, .Capture, {400, 156}, 0, false, false, false},
-		{"monitor-dark", true, .Main, .None, {-1, -1}, 1, false, false, false},
-		{"monitor-light", false, .Main, .None, {-1, -1}, 1, false, false, false},
-		{"monitor-warn-dark", true, .Main, .None, {-1, -1}, 2, false, false, false},
-		{"monitor-popup-dark", true, .Main, .Monitor, {420, 238}, 1, false, false, false},
-		{"bypass-hover-light", false, .Main, .None, {420, 22}, 0, false, false, false},
-		{"bypassed-dark", true, .Main, .None, {-1, -1}, 0, false, false, false},
-		{"link-hover-dark", true, .Main, .None, {300, 380}, 0, false, false, false},
-		{"shortcuts-empty-dark", true, .Shortcuts, .None, {-1, -1}, 0, false, false, false},
-		{"shortcuts-dark", true, .Shortcuts, .None, {400, 236}, 0, true, false, false},
-		{"shortcuts-light", false, .Shortcuts, .None, {-1, -1}, 0, true, false, false},
-		{"shortcuts-capture-dark", true, .Shortcuts, .None, {-1, -1}, 0, true, false, true},
-		{"shortcuts-capture-light", false, .Shortcuts, .None, {-1, -1}, 0, true, false, true},
+	if _, _, ok := txt.dwrite_system_init(&fonts, .Grayscale, {}, "en-us"); !ok do os.exit(1)
+	if !vd.renderer_init(&renderer, {ctx = &gpu, text = &fonts, target_format = FORMAT, grayscale = true}) do os.exit(1)
+
+	w, h := u32(math.round(ui.PANEL_W * scale)), u32(math.round(ui.PANEL_H * scale))
+	target := vk.render_target_create(&gpu, {w, h, 1}, FORMAT, {.ColorAttachment, .TransferSrc})
+	for &shot in shots {
+		st := new(Stage)
+		v.init(&st.c, &fonts)
+		st.size, st.scale, st.now = {f32(w), f32(h)}, scale, 10
+		stage_play(st, &shot)
+
+		// The first draws upload glyphs, so go on until nothing is left to upload.
+		for i := 0; i < 3 || vd.uploads_queued(&renderer); i += 1 {
+			cmd := vk.frame_begin_offscreen(&gpu)
+			vd.render(&renderer, cmd, target, &st.list, st.theme.colors.window, txt.DWRITE_DEFAULT_GAMMA)
+			vk.frame_end_offscreen(&gpu, cmd)
+		}
+		v.destroy(&st.c)
+		vd.list_destroy(&st.list)
+
+		path := fmt.tprintf("%s/voz-%s.png", os.args[1], shot.name)
+		if !uitest.write_png(path, {width = int(w), height = int(h), pixels = vk.image_read_rgba8(&gpu, target)}) {
+			fmt.eprintln("couldn't write", path)
+			os.exit(1)
+		}
+		fmt.println(path)
 	}
-	for shot in shots {
-		w, h := i32(ui.PANEL_W * scale + 0.5), i32(ui.PANEL_H * scale + 0.5)
-		pixels := make([]u32, w * h)
-		canvas := ui.Canvas{px = raw_data(pixels), w = w, h = h}
-		ui.canvas_full_clip(&canvas)
+}
 
-		gc := new(ui.Glyph_Cache)
-		fonts: ui.Fonts
-		ui.fonts_init(&fonts, scale)
+// Runs the panel until the picture the shot asks for has settled in st.list.
+stage_play :: proc(st: ^Stage, shot: ^Shot) {
+	st.theme = ui.theme_make(!shot.light)
+	ui.panel_init(&st.panel)
+	st.panel.page = shot.page
+	params := dsp.params_default()
+	params.bypass = shot.bypassed
+	mon_on, mon_db := shot.monitor != .Off, dsp.MONITOR_DB_DEFAULT
+	m := &st.model
+	m^ = {
+		params = &params,
+		capture = {"Default (Yeti Stereo Microphone)", "Microphone (Yeti Stereo Microphone)", "Headset Microphone (Arctis 7)", "Line In (Realtek(R) Audio)"},
+		playback = {"Auto (VB-Cable)", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"},
+		capture_sel = 1,
+		status = "Sending to VB-Cable",
+		muted = shot.muted,
+		close_to_tray = true,
+		autostart_allowed = true, // as shipped
+	}
+	m.monitor = {on = &mon_on, volume_db = &mon_db, devices = {"Default (Arctis 7 Game)", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}, sel = 2}
+	if shot.monitor == .Refused {
+		m.monitor.status, m.monitor.status_kind = "Paused: monitor is VB-Cable, calls would hear you", .Warn
+		m.monitor.devices, m.monitor.sel = {"Default (VB-Cable)"}, 0
+	}
+	if shot.bound {
+		m.hotkeys = {.Toggle_Bypass = {{.Ctrl, .Shift}, .B}, .Toggle_Mute = {{.Ctrl, .Alt}, .M}, .Push_To_Talk = {{}, .F13}}
+		m.hotkey_taken[.Toggle_Bypass] = true
+		m.ptt = true
+	}
+	// Settle the meter on a talking level, with a peak for the hold tick.
+	for i in 0 ..< 40 {
+		ui.meter_read(&st.panel, {in_peak = i == 10 ? 0.45 : 0.28, out_peak = 0.33, comp_gr_db = 6, vad = 0.93}, 1.0 / 30, ui.panel_out_muted(m))
+	}
 
-		u := ui.Ui{c = &canvas, gc = gc, f = &fonts, th = ui.theme_make(shot.dark), s = scale, mx = -1, my = -1}
-		panel: ui.Panel
-		ui.panel_init(&panel)
-		panel.page, panel.popup = shot.page, shot.popup
+	step(st)
+	if shot.hover != {} {
+		at := shot.hover * st.scale
+		step(st, input.Mouse_Move{pos = at})
+		if shot.click {
+			step(st, input.Mouse_Event{pos = at, button = .Left, down = true, clicks = 1})
+			step(st, input.Mouse_Event{pos = at, button = .Left, clicks = 1})
+		}
+		for k in shot.keys do step(st, k)
+	}
+	for _ in 0 ..< 3 do step(st)
+}
 
-		params := dsp.params_default()
-		params.bypass = shot.name == "bypassed-dark"
-		capture := []string{"Default (Yeti Stereo Microphone)", "Microphone (Yeti Stereo Microphone)", "Headset Microphone (Arctis 7)", "Line In (Realtek(R) Audio)"}
-		playback := []string{"Auto (VB-Cable)", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}
-		model := ui.Panel_Model{
-			params = &params, capture = capture, playback = playback,
-			capture_sel = 1, playback_sel = 0,
-			status = "Sending to VB-Cable", status_kind = .Ok,
-			muted = shot.muted,
-			autostart_allowed = true, // as shipped
-		}
-		if shot.shortcuts {
-			model.hotkeys[.Toggle_Bypass] = {{.Ctrl, .Shift}, .B}
-			model.hotkeys[.Toggle_Mute] = {{.Ctrl, .Alt}, .M}
-			model.hotkeys[.Push_To_Talk] = {{}, .F13}
-			model.hotkey_taken[.Toggle_Bypass] = true
-			model.ptt = true
-		}
-		if shot.capturing {
-			panel.capturing, panel.capture_action = true, .Push_To_Talk
-			panel.capture_refused = !shot.dark // light: just after a bare letter was refused
-			u.mods = shot.dark ? {.Ctrl, .Shift} : {}
-		}
-		mon_on := shot.mon != 0
-		mon_db := dsp.MONITOR_DB_DEFAULT
-		model.monitor = {
-			on = &mon_on, volume_db = &mon_db,
-			devices = []string{"Default (Arctis 7 Game)", "Speakers (Realtek(R) Audio)", "Headphones (Arctis 7 Game)"}, sel = 2,
-		}
-		switch shot.mon {
-		case 1: model.monitor.status = "On"
-		case 2:
-			model.monitor.status, model.monitor.status_kind = "Paused: monitor is VB-Cable, calls would hear you", .Warn
-			model.monitor.devices[0], model.monitor.sel = "Default (VB-Cable)", 0
-		}
-		// Settle the meter on a talking level.
-		for i in 0 ..< 40 {
-			model.stats = {in_peak = 0.28, out_peak = 0.33, comp_gr_db = 6, vad = 0.93}
-			if i == 10 do model.stats.in_peak = 0.45 // a peak for the hold tick
-			model.stats_new, model.dt = true, 1.0 / 30
-			ui.panel_frame(&u, &panel, &model)
-		}
-		// Cost: full redraw vs. a meter tick (clip = meter card only).
-		N :: 50
-		t0 := time.tick_now()
-		for _ in 0 ..< N do ui.panel_frame(&u, &panel, &model)
-		full := time.duration_milliseconds(time.tick_since(t0)) / N
-		canvas.clip = ui.panel_meter_clip(&u)
-		t0 = time.tick_now()
-		for _ in 0 ..< N do ui.panel_frame(&u, &panel, &model)
-		tick := time.duration_milliseconds(time.tick_since(t0)) / N
-		ui.canvas_full_clip(&canvas)
-		fmt.printf("%s @%.1fx: full frame %.2f ms, meter tick %.2f ms\n", shot.name, scale, full, tick)
-
-		// The picture is drawn the way the app draws: through a Recorder, onto pixels that have
-		// never been painted. The same frame drawn straight onto the canvas used so far must match
-		// it, bar the half-covered last row and column of a fractional scale.
-		shown := make([]u32, w * h)
-		rec := new(ui.Recorder)
-		canvas2 := ui.Canvas{px = raw_data(shown), w = w, h = h, rec = rec}
-		u2, panel2 := u, panel
-		u2.c = &canvas2
-		u2.mx, u2.my = shot.hover.x, shot.hover.y
-		model.stats_new = false
-		ui.canvas_begin(&canvas2)
-		ui.panel_frame(&u2, &panel2, &model)
-		ui.canvas_end(&canvas2)
-
-		u.mx, u.my = shot.hover.x, shot.hover.y
-		ui.panel_frame(&u, &panel, &model)
-		cover_w, cover_h := i32(ui.PANEL_W * scale), i32(ui.PANEL_H * scale)
-		for y in 0 ..< cover_h do for x in 0 ..< cover_w {
-			if pixels[y * w + x] != shown[y * w + x] {
-				fmt.eprintf("%s: recorded and direct drawing differ at (%d, %d)\n", shot.name, x, y)
-				os.exit(1)
-			}
-		}
-
-		rgba := make([]u8, w * h * 4)
-		for px, i in shown {
-			rgba[i * 4 + 0] = u8(px >> 16)
-			rgba[i * 4 + 1] = u8(px >> 8)
-			rgba[i * 4 + 2] = u8(px)
-			rgba[i * 4 + 3] = 255
-		}
-		path := strings.clone_to_cstring(fmt.tprintf("%s/voz-%s.png", out_dir, shot.name))
-		stbi.write_png(path, w, h, 4, raw_data(rgba), w * 4)
+step :: proc(st: ^Stage, events: ..input.Event) {
+	st.now += SETTLED
+	res := ui.PANEL_NOTHING
+	for pass in 0 ..< 2 {
+		v.begin(&st.c, {
+			events = pass == 0 ? events : nil, size = st.size, scale = st.scale, now = st.now,
+			window_active = true, theme = &st.theme, again = pass == 0,
+		}, &st.list)
+		ui.panel_view(&st.c, &st.panel, &st.model, &res)
+		if !v.end(&st.c).rebuild do break
 	}
 }

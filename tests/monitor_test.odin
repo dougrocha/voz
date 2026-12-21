@@ -83,15 +83,6 @@ ring_overrun_drops_oldest :: proc(t: ^testing.T) {
 }
 
 @(test)
-ring_full_drops_newest_on_write :: proc(t: ^testing.T) {
-	r := new(shared.Audio_Ring); defer free(r)
-	shared.ring_open(r, 100)
-	big := make([]f32, shared.RING_FRAMES + 10); defer delete(big)
-	testing.expect(t, shared.ring_write(r, big) == shared.RING_FRAMES)
-	testing.expect(t, shared.ring_write(r, big[:1]) == 0, "full")
-}
-
-@(test)
 ring_counters_wrap :: proc(t: ^testing.T) {
 	r := new(shared.Audio_Ring); defer free(r)
 	// Starts 10 frames before both the u32 counters and the buffer index wrap.

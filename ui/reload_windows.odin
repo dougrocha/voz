@@ -1,4 +1,4 @@
-package ui
+package voz_ui
 
 import win "core:sys/windows"
 
@@ -80,7 +80,8 @@ names_equal :: proc "contextless" (name, want: []u16) -> bool {
 @(private)
 reload_now :: proc(app: ^App) {
 	fresh := config.config_default()
-	if !config.config_read(&app.cfg_path, &fresh) do return // mid-save or deleted: keep what we have
+	// Deleted, emptied or garbled: keep what we have. Defaults would drop push to talk and open the mic.
+	if ok, found := config.config_read(&app.cfg_path, &fresh); !ok || !found do return
 	if fresh == app.cfg_disk do return                      // our own save, or nothing changed
 	app.cfg_disk = fresh
 
@@ -98,5 +99,5 @@ reload_now :: proc(app: ^App) {
 		reconcile_monitor(app)
 	}
 	if old.start_with_windows != fresh.start_with_windows do autostart_apply(app)
-	render(app, false)
+	repaint(app)
 }

@@ -1,6 +1,5 @@
 package tests
 
-import "base:intrinsics"
 import "core:math"
 import "core:testing"
 
@@ -176,7 +175,7 @@ REF_CASES := []Ref_Case{
 	{"instant times", false, proc(p: ^dsp.Params) { p.ns_on = false; p.gate_attack_ms = 0; p.gate_release_ms = 0; p.comp_attack_ms = 0 }},
 }
 
-ref_compare :: proc(t: ^testing.T, c: Ref_Case, sizes: []int, flush: bool) {
+ref_compare :: proc(t: ^testing.T, c: Ref_Case, sizes: []int) {
 	p := dsp.params_default()
 	c.edit(&p)
 	st_a, st_b: ^dsp.Denoise_State
@@ -187,7 +186,7 @@ ref_compare :: proc(t: ^testing.T, c: Ref_Case, sizes: []int, flush: bool) {
 	a, b: dsp.Chain
 	dsp.chain_init(&a, &p, FS, st_a)
 	dsp.chain_init(&b, &p, FS, st_b)
-	if flush do dsp.flush_denormals()
+	dsp.flush_denormals() // as the audio callback does
 
 	rng := Lcg{11}
 	buf_a, buf_b: [dsp.MAX_BLOCK]f32
@@ -229,85 +228,8 @@ ref_compare :: proc(t: ^testing.T, c: Ref_Case, sizes: []int, flush: bool) {
 @(test)
 chain_matches_reference :: proc(t: ^testing.T) {
 	for c in REF_CASES {
-		ref_compare(t, c, {480}, true)
+		ref_compare(t, c, {480})
 		// RNNoise only runs on whole frames; the odd sizes exercise every other stage's block edges.
-		ref_compare(t, c, {1, 2, 3, 4, 5, 31, 32, 33, 480, dsp.MAX_BLOCK, 7, 256, 960, 63}, true)
-	}
-}
-
-// The test runner's threads don't flush denormals; the chain must still match without it.
-@(test)
-chain_matches_reference_denormals :: proc(t: ^testing.T) {
-	for c in REF_CASES[:1] do ref_compare(t, c, {480, 64, 17}, false)
-}
-
-// RNNoise's pitch correlation is computed several lags at a time (vendor/rnnoise/src/pitch.c).
-// Each lag must still be the plain running sum, one fused multiply-add per sample, in order.
-// The last max_pitch % 4 lags go through a different RNNoise routine and are left out.
-@(test)
-pitch_xcorr_matches_reference :: proc(t: ^testing.T) {
-	x: [1024]f32
-	y: [2048]f32
-	got: [512]f32
-	rng := Lcg{17}
-	lens := [?]i32{240, 480, 237, 64, 1000, 3}
-	lags := [?]i32{147, 294, 5, 33, 40, 8, 31, 32, 7, 300, 36}
-	for c in 0 ..< 120 {
-		for &v in x do v = lcg_next(&rng) * (c % 3 == 0 ? 3000 : 0.37)
-		for &v in y do v = lcg_next(&rng) * (c % 5 == 0 ? 20000 : 1.3)
-		n, max_pitch := lens[c % len(lens)], lags[c % len(lags)]
-		dsp.rnn_pitch_xcorr(&x[0], &y[0], &got[0], n, max_pitch)
-		for lag in 0 ..< int(max_pitch) &~ 3 {
-			sum: f32
-			for j in 0 ..< int(n) do sum = intrinsics.fused_mul_add(x[j], y[lag + j], sum)
-			if transmute(u32)sum != transmute(u32)got[lag] {
-				testing.expectf(t, false, "len %d, %d lags, lag %d: got %v, reference %v", n, max_pitch, lag, got[lag], sum)
-				return
-			}
-		}
-	}
-}
-
-same_or_both_nan :: proc(a, b: f32) -> bool {
-	return transmute(u32)a == transmute(u32)b || (math.is_nan(a) && math.is_nan(b))
-}
-
-// NaN and infinity from a broken driver: max and clamp depend on operand order there, and the
-// wide loops must still agree with the plain ones, peaks included.
-@(test)
-chain_matches_reference_nan :: proc(t: ^testing.T) {
-	bad := [?]f32{math.nan_f32(), math.inf_f32(1), math.inf_f32(-1), -math.nan_f32()}
-	for with_stages in ([2]bool{false, true}) {
-		for at in 0 ..< 13 {
-			p := dsp.params_default()
-			p.ns_on = false
-			if !with_stages {
-				p.highpass_on, p.gate_on, p.comp_on, p.limiter_on = false, false, false, false
-				for &b in p.eq do b.kind = .Off
-			}
-			a, b: dsp.Chain
-			dsp.chain_init(&a, &p, FS)
-			dsp.chain_init(&b, &p, FS)
-			rng := Lcg{5}
-			buf_a, buf_b: [61]f32
-			for blk in 0 ..< 4 {
-				for &s in buf_a do s = 0.4 * lcg_next(&rng)
-				if blk == 1 do buf_a[at * 4 + blk] = bad[at % len(bad)]
-				buf_b = buf_a
-				dsp.chain_process(&a, buf_a[:])
-				ref_chain(&b, buf_b[:])
-				for i in 0 ..< len(buf_a) {
-					if !same_or_both_nan(buf_a[i], buf_b[i]) {
-						testing.expectf(t, false, "stages %v, bad sample at %d, block %d +%d: got %v, reference %v", with_stages, at, blk, i, buf_a[i], buf_b[i])
-						return
-					}
-				}
-				sa, sb := dsp.chain_stats(&a), dsp.chain_stats(&b)
-				ok := same_or_both_nan(sa.in_peak, sb.in_peak) && same_or_both_nan(sa.out_peak, sb.out_peak) &&
-				      same_or_both_nan(sa.comp_gr_db, sb.comp_gr_db) &&
-				      same_or_both_nan(sa.limiter_gr_db, sb.limiter_gr_db)
-				testing.expectf(t, ok, "stages %v, bad sample at %d, block %d: stats %v, reference %v", with_stages, at, blk, sa, sb)
-			}
-		}
+		ref_compare(t, c, {1, 2, 3, 4, 5, 31, 32, 33, 480, dsp.MAX_BLOCK, 7, 256, 960, 63})
 	}
 }

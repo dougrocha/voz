@@ -63,13 +63,13 @@ config_default :: proc "contextless" () -> Config {
 // from the same folder: reads it and writes voz.toml, leaving voz.ini as it was. False if neither
 // can be read.
 config_load :: proc(path: ^Path, out: ^Config) -> bool {
-	if config_read(path, out) do return true
+	if ok, _ := config_read(path, out); ok do return true
 	old := path^
 	l := 0
 	for old[l] != 0 do l += 1
 	if l < 5 do return false
 	old[l - 4], old[l - 3], old[l - 2], old[l - 1] = 'i', 'n', 'i', 0 // ".toml" -> ".ini"
-	if !config_read(&old, out) do return false
+	if ok, _ := config_read(&old, out); !ok do return false
 	config_save(path, out)
 	return true
 }
@@ -194,7 +194,8 @@ EQ_KIND_NAMES := [dsp.EQ_Kind]string{
 // Parse
 
 // Applies every recognized key in text onto c. Bad values and lines are skipped.
-config_parse :: proc(text: string, c: ^Config) {
+// Returns whether it recognized any.
+config_parse :: proc(text: string, c: ^Config) -> (found: bool) {
 	sec := Sec.Root
 	known := true // false inside a table voz doesn't know: its keys are skipped
 	idx := 0      // entry of the current array table
@@ -236,11 +237,16 @@ config_parse :: proc(text: string, c: ^Config) {
 
 		if key, ok := key_find(key_sec, k); ok {
 			apply(c, key, idx if key_sec == sec else 0, v, false)
+			found = true
 		} else if key_sec == .Root {
-			if lkey, i, lok := legacy_find(k); lok do apply(c, lkey, i, v, true)
+			if lkey, i, lok := legacy_find(k); lok {
+				apply(c, lkey, i, v, true)
+				found = true
+			}
 		}
 	}
 	config_sanitize(c)
+	return
 }
 
 @(private)

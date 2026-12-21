@@ -9,9 +9,9 @@ import "config"
 import "shared"
 import "ui"
 
-// All long-lived state is global and fixed-size. Nothing is heap allocated after init.
+// All long-lived state is global and fixed-size. Nothing is heap allocated after init;
+// only the window process does that.
 g_exchange: shared.Param_Exchange
-g_meters:   shared.Meters
 g_engine:   audio.Engine
 g_app:      ui.App
 
@@ -22,6 +22,8 @@ foreign kernel32 {
 }
 
 main :: proc() {
+	if link, ok := ui.window_link(); ok do win.ExitProcess(u32(ui.view_run(link)))
+
 	CreateMutexW(nil, false, "Local\\voz.single-instance")
 	if win.GetLastError() == win.ERROR_ALREADY_EXISTS {
 		if h := win.FindWindowW("voz", nil); h != nil do win.PostMessageW(h, ui.WM_APP_SHOW, 0, 0)
@@ -33,16 +35,17 @@ main :: proc() {
 
 	shared.exchange_init(&g_exchange, g_app.cfg.params)
 	g_app.exchange = &g_exchange
-	g_app.meters   = &g_meters
 	g_app.engine   = &g_engine
 	g_engine.ui_notify = notify_device_lost
 
-	if !audio.engine_init(&g_engine, &g_exchange, &g_meters) {
+	if !ui.link_make(&g_app) {
+		win.MessageBoxW(nil, "Out of memory.", "voz", win.MB_ICONERROR)
+		return
+	}
+	if !audio.engine_init(&g_engine, &g_exchange, &g_app.link.meters) {
 		win.MessageBoxW(nil, "Couldn't initialize WASAPI.", "voz", win.MB_ICONERROR)
 		return
 	}
-
-	ui.fonts_load() // reads the system font: must happen before the zero-heap rule below
 
 	// Debug builds enforce the zero-heap rule: any Odin allocation from here on panics.
 	when ODIN_DEBUG {

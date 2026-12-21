@@ -1,7 +1,7 @@
-package ui
+package voz_ui
 
 import "base:runtime"
-import "core:time"
+import "core:sync"
 import "core:unicode/utf16"
 import win "core:sys/windows"
 
@@ -13,7 +13,6 @@ WM_APP_TRAY        :: win.WM_APP + 1
 WM_APP_DEVICE_LOST :: win.WM_APP + 2
 WM_APP_SHOW        :: win.WM_APP + 3
 
-@(private) TIMER_METER     :: 1
 @(private) TIMER_SAVE      :: 2
 @(private) TIMER_RETRY     :: 3
 @(private) TIMER_DEVCHANGE :: 4
@@ -21,13 +20,13 @@ WM_APP_SHOW        :: win.WM_APP + 3
 @(private) TIMER_RELOAD    :: 6
 @(private) TIMER_PTT       :: 7
 
-@(private) METER_MS     :: 33
 @(private) SAVE_MS      :: 1000 // debounce after the last edit
 @(private) DEVCHANGE_MS :: 500  // WM_DEVICECHANGE arrives in bursts
 @(private) RETRY_MS     :: 2000 // device missing: try to reopen
 @(private) RETRY_MAX    :: 30   // fast tries, then RETRY_SLOW_MS until audio opens
 @(private) RETRY_SLOW_MS :: 30_000
-@(private) HEALTH_MS    :: 60_000 // off screen: the only way to notice a stream that stopped without telling us
+@(private) HEALTH_MS       :: 60_000 // hidden: the only way to notice a stream that stopped without telling us
+@(private) HEALTH_SHOWN_MS :: 500
 @(private) PTT_POLL_MS  :: 20     // key-up check, only while push-to-talk is held
 
 @(private) TRAY_ID :: 1
@@ -44,104 +43,62 @@ WM_APP_SHOW        :: win.WM_APP + 3
 @(private) NIN_KEYSELECT        :: win.NIN_SELECT | 1
 @(private) DBT_DEVNODES_CHANGED :: 0x0007
 @(private) IDI_APPLICATION      :: 32512
-@(private) IDC_ARROW            :: 32512
-@(private) IDC_SIZENS           :: 32645
-@(private) DWMWA_USE_IMMERSIVE_DARK_MODE   :: 20
-@(private) DWMWA_WINDOW_CORNER_PREFERENCE  :: 33
-@(private) DWMWCP_ROUND                    :: 2
 
 App :: struct {
 	hinst:     win.HINSTANCE,
-	hwnd:      win.HWND,
+	hwnd:      win.HWND, // never shown: owns the tray icon, shortcuts, timers and device news
+	link:        ^Link,      // shared with the window process
+	link_handle: win.HANDLE,
+	job:         win.HANDLE,
+	view_process, view_wait: win.HANDLE, // nil while there is no window
+	view_pid:    u32,
 	tray:      win.NOTIFYICONDATAW,
 	tip_state: u8, // what the tray tooltip shows; see tray_state
-	dpi:       u32,
-	visible:   bool,
 	taskbar_created: u32, // re-add the tray icon when Explorer restarts
-	mouse_leave_armed: bool,
-	last_click:     time.Tick, // double-click detection
-	last_click_at:  [2]f32,
 
-	mem_dc:    win.HDC,
-	dib:       win.HBITMAP,
-	canvas:    Canvas,
-	rec:       Recorder, // what the canvas shows, so a frame repaints only what changed
-	gc:        Glyph_Cache,
-	fonts:     Fonts,
-	ui:        Ui,
-	panel:     Panel,
-	last_tick: time.Tick,
-	cursor_arrow, cursor_ns: win.HCURSOR,
+	using state: State, // what the window shows; repaint sends it
+	capturing: bool,    // the window is recording a shortcut
 
-	cfg:       config.Config,
 	cfg_path:  config.Path,     // empty if %APPDATA% couldn't be resolved: never saves
 	cfg_disk:  config.Config,   // what voz.toml holds as far as voz knows: last read or written
 	watch_dir: config.Path,
 	watch_name: []u16,         // "voz.toml", into cfg_path
 	watch_handle: win.HANDLE,
-	devices:   audio.Device_List,
-	capture_names:  [audio.MAX_DEVICES + 1]string,
-	playback_names: [audio.MAX_DEVICES + 1]string,
 	open_capture:   config.Name, // what the engine has open right now
 	open_playback:  config.Name,
-	monitor_names:  [audio.MAX_DEVICES + 1]string,
-	default_bufs:   [2][192]u8, // "Default (Yeti)" for the capture and monitor lists
 	open_monitor:   config.Name, // the monitor device open right now, if any
 	monitor_losses: int,         // monitor streams that died since the user last acted; caps reopening
-	monitor_text:   string,      // monitor page status line
-	monitor_kind:   Status_Kind,
 	engine:    ^audio.Engine,
 	exchange:  ^shared.Param_Exchange,
-	meters:    ^shared.Meters,
 	save_pending: bool,
 	retries_left: int,
 	retry_armed:  bool,
-	status:       string,
-	status_buf:   [160]u8, // backs status when it names a device
-	status_kind:  Status_Kind,
-	notice_buf:  [128]u8, // a warning shown while audio is fine, e.g. a shortcut that is taken
-	notice_len:   int,
-	hotkey_taken: [config.Hotkey_Action]bool,
 	hotkeys_paused: bool, // unregistered while the panel captures a new shortcut
-	muted:        bool,   // the Mute switch. Not saved: voz never starts silent by surprise.
-	ptt_held:     bool,   // push-to-talk key down
 	ctx:       runtime.Context,
 }
 
-@(private) g_app: ^App // the one window; wnd_proc has no other way in
-
-@(private) STYLE :: win.WS_OVERLAPPED | win.WS_CAPTION | win.WS_SYSMENU | win.WS_MINIMIZEBOX
+@(private) g_app: ^App // the one App; wnd_proc has no other way in
 
 ui_init :: proc(app: ^App, show: bool) -> bool {
 	g_app = app
 	app.ctx = context
 	app.hinst = win.HINSTANCE(win.GetModuleHandleW(nil))
-	panel_init(&app.panel)
-	app.cursor_arrow = win.LoadCursorW(nil, cast(win.wstring)win.MAKEINTRESOURCEW(IDC_ARROW))
-	app.cursor_ns    = win.LoadCursorW(nil, cast(win.wstring)win.MAKEINTRESOURCEW(IDC_SIZENS))
 
 	class_name: win.wstring = "voz"
 	wc := win.WNDCLASSEXW{
 		cbSize        = size_of(win.WNDCLASSEXW),
 		lpfnWndProc   = wnd_proc,
 		hInstance     = app.hinst,
-		hIcon         = load_icon(app, win.SM_CXICON),
-		hIconSm       = load_icon(app, win.SM_CXSMICON),
-		hCursor       = app.cursor_arrow,
 		lpszClassName = class_name,
 	}
 	if win.RegisterClassExW(&wc) == 0 do return false
 
-	app.hwnd = win.CreateWindowExW(0, class_name, "voz", STYLE,
-		win.CW_USEDEFAULT, win.CW_USEDEFAULT, PANEL_W, PANEL_H, nil, nil, app.hinst, nil)
+	// Top-level, not message-only: those get no broadcasts (taskbar restarts, device changes, logoff).
+	app.hwnd = win.CreateWindowExW(win.WS_EX_TOOLWINDOW, class_name, "voz", win.WS_POPUP, 0, 0, 0, 0, nil, nil, app.hinst, nil)
 	if app.hwnd == nil do return false
-	app.dpi = win.GetDpiForWindow(app.hwnd)
-	app.ui = {c = &app.canvas, gc = &app.gc, f = &app.fonts, mx = -1, my = -1}
-	apply_dpi(app)
-	theme_load(app)
 
 	app.taskbar_created = win.RegisterWindowMessageW("TaskbarCreated")
-	tray_add(app, wc.hIconSm)
+	tray_add(app, load_icon(win.SM_CXSMICON))
 	app.cfg_disk = app.cfg
 	hotkeys_register(app)
 	publish(app) // before audio starts: push-to-talk starts muted
@@ -152,7 +109,7 @@ ui_init :: proc(app: ^App, show: bool) -> bool {
 	if !reconcile(app) do retry_arm(app)
 
 	if show do show_window(app, true)
-	else do off_screen(app)
+	else do health_timer(app)
 	return true
 }
 
@@ -168,12 +125,11 @@ ui_run :: proc(app: ^App) -> int {
 	}
 }
 
-// Stops audio and flushes a pending save. The tray icon goes in WM_DESTROY.
+// Stops audio and flushes a pending save. The tray icon goes in WM_DESTROY, the window with the process.
 ui_shutdown :: proc(app: ^App) {
 	audio.monitor_stop(app.engine)
 	audio.engine_stop(app.engine)
 	save_now(app)
-	dib_destroy(app)
 }
 
 // Window procedure
@@ -183,114 +139,10 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 	app := g_app
 	if app == nil || app.hwnd == nil do return win.DefWindowProcW(hwnd, msg, wp, lp)
 	context = app.ctx
-	ui := &app.ui
 
 	switch msg {
-	case win.WM_PAINT:
-		ps: win.PAINTSTRUCT
-		hdc := win.BeginPaint(hwnd, &ps)
-		r := ps.rcPaint
-		if app.mem_dc != nil {
-			win.BitBlt(hdc, r.left, r.top, r.right - r.left, r.bottom - r.top, app.mem_dc, r.left, r.top, win.SRCCOPY)
-		}
-		win.EndPaint(hwnd, &ps)
-		return 0
-
-	case win.WM_ERASEBKGND:
-		return 1
-
-	case win.WM_NCCALCSIZE:
-		// No system frame or caption: the client area is the whole window and voz draws its
-		// own title bar. DWM still gives the window its shadow and (Win11) rounded corners.
-		if wp != 0 do return 0
-
-	case win.WM_NCHITTEST:
-		pt := win.POINT{win.GET_X_LPARAM(lp), win.GET_Y_LPARAM(lp)}
-		win.ScreenToClient(hwnd, &pt)
-		if app.panel.popup == .None && panel_caption_hit(f32(pt.x) / ui.s, f32(pt.y) / ui.s) do return win.HTCAPTION
-		return win.HTCLIENT
-
-	case win.WM_MOUSEMOVE:
-		if !app.mouse_leave_armed {
-			tme := win.TRACKMOUSEEVENT{cbSize = size_of(win.TRACKMOUSEEVENT), dwFlags = win.TME_LEAVE, hwndTrack = hwnd}
-			app.mouse_leave_armed = bool(win.TrackMouseEvent(&tme))
-		}
-		mouse_at(app, f32(win.GET_X_LPARAM(lp)), f32(win.GET_Y_LPARAM(lp)))
-		render(app, false)
-		return 0
-
-	case win.WM_MOUSELEAVE:
-		app.mouse_leave_armed = false
-		if !ui.down { ui.mx, ui.my = -1, -1; render(app, false) }
-		return 0
-
-	case win.WM_LBUTTONDOWN:
-		win.SetCapture(hwnd)
-		mouse_at(app, f32(win.GET_X_LPARAM(lp)), f32(win.GET_Y_LPARAM(lp)))
-		ui.down, ui.pressed = true, true
-		// A second press within 500 ms near the first is a double-click.
-		now := time.tick_now()
-		near := abs(ui.mx - app.last_click_at.x) < 4 && abs(ui.my - app.last_click_at.y) < 4
-		ui.double = near && app.last_click._nsec != 0 && time.tick_diff(app.last_click, now) < 500 * time.Millisecond
-		app.last_click, app.last_click_at = ui.double ? {} : now, {ui.mx, ui.my}
-		render(app, false)
-		return 0
-
-	case win.WM_LBUTTONUP:
-		win.ReleaseCapture()
-		mouse_at(app, f32(win.GET_X_LPARAM(lp)), f32(win.GET_Y_LPARAM(lp)))
-		ui.down, ui.released = false, true
-		render(app, false)
-		return 0
-
-	case win.WM_CAPTURECHANGED:
-		if ui.down { ui.down, ui.released = false, true; render(app, false) }
-		return 0
-
-	case win.WM_MOUSEWHEEL:
-		pt := win.POINT{win.GET_X_LPARAM(lp), win.GET_Y_LPARAM(lp)}
-		win.ScreenToClient(hwnd, &pt)
-		mouse_at(app, f32(pt.x), f32(pt.y))
-		ui.wheel = f32(win.GET_WHEEL_DELTA_WPARAM(wp)) / 120
-		render(app, false)
-		return 0
-
-	case win.WM_SETCURSOR:
-		if win.LOWORD(lp) == win.HTCLIENT {
-			win.SetCursor(ui.cursor == .Resize_NS ? app.cursor_ns : app.cursor_arrow)
-			return 1
-		}
-
-	case win.WM_KEYDOWN, win.WM_SYSKEYDOWN, win.WM_KEYUP, win.WM_SYSKEYUP:
-		if app.panel.capturing {
-			key := vk_key(u32(wp))
-			down := msg == win.WM_KEYDOWN || msg == win.WM_SYSKEYDOWN
-			if !down && key != .Print_Screen do key = .None // Print Screen sends only a key up
-			ui.key, ui.mods = key, mods_held()
-			render(app, false)
-			return 0 // swallowed: Alt and F10 must not open the system menu
-		}
-		if msg == win.WM_KEYDOWN && wp == win.VK_ESCAPE {
-			if panel_escape(&app.panel) do render(app, false)
-			else do show_window(app, false)
-			return 0
-		}
-
-	case win.WM_SYSCHAR:
-		if app.panel.capturing do return 0 // no beep for Alt+letter
-
-	case win.WM_KILLFOCUS:
-		if app.panel.capturing {
-			app.panel.capturing = false
-			render(app, false)
-			capture_sync(app)
-		}
-
 	case win.WM_TIMER:
 		switch wp {
-		case TIMER_METER:
-			render(app, true)
-			check_stream(app)
 		case TIMER_SAVE:
 			win.KillTimer(hwnd, TIMER_SAVE)
 			save_now(app)
@@ -298,13 +150,13 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 			win.KillTimer(hwnd, TIMER_DEVCHANGE)
 			app.monitor_losses = 0 // hardware changed: worth trying the monitor again
 			if !reconcile(app) do retry_arm(app)
-			render(app, false)
+			repaint(app)
 		case TIMER_RETRY:
 			if !reconcile(app) {
 				app.retries_left -= 1
 				if app.retries_left == 0 do win.SetTimer(hwnd, TIMER_RETRY, RETRY_SLOW_MS, nil)
 			}
-			render(app, false)
+			repaint(app)
 		case TIMER_HEALTH:
 			check_stream(app)
 		case TIMER_RELOAD:
@@ -328,11 +180,11 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 		if audio.engine_state(app.engine) == .Device_Lost {
 			audio.engine_stop(app.engine)
 			if !reconcile(app) do retry_arm(app)
-			render(app, false)
+			repaint(app)
 		} else if mon_lost {
 			audio.engine_enumerate(app.engine, &app.devices)
 			reconcile_monitor(app)
-			render(app, false)
+			repaint(app)
 		}
 		return 0
 
@@ -340,6 +192,15 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 		// Hardware added/removed, or the default device changed. Event driven: free while idle.
 		if wp == DBT_DEVNODES_CHANGED do win.SetTimer(hwnd, TIMER_DEVCHANGE, DEVCHANGE_MS, nil)
 		return 1
+
+	case win.WM_COPYDATA:
+		e, ok := edit_from(app, win.HWND(uintptr(wp)), lp)
+		if ok do edit_apply(app, &e)
+		return win.LRESULT(ok)
+
+	case WM_APP_VIEW_GONE:
+		view_gone(app)
+		return 0
 
 	case WM_APP_SHOW:
 		show_window(app, true)
@@ -357,38 +218,12 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 		}
 		return 0
 
-	case win.WM_SETTINGCHANGE:
-		// Light/dark switch arrives as "ImmersiveColorSet".
-		if lp != 0 && wstr_is((win.wstring)(rawptr(uintptr(lp))), "ImmersiveColorSet") {
-			theme_load(app)
-			render(app, false)
-		}
-
 	case win.WM_ENDSESSION:
 		if wp != 0 do save_now(app) // logoff/shutdown inside the save debounce
 		return 0
 
-	case win.WM_SYSCOMMAND:
-		if wp & 0xFFF0 == win.SC_MINIMIZE { show_window(app, false); return 0 }
-
 	case win.WM_CLOSE:
-		if app.cfg.close_quits do win.DestroyWindow(hwnd)
-		else do show_window(app, false)
-		return 0
-
-	case win.WM_SIZE:
-		if app.visible {
-			if wp == win.SIZE_MINIMIZED do off_screen(app)
-			else if app.dib == nil do on_screen(app)
-		}
-		return 0
-
-	case win.WM_DPICHANGED:
-		app.dpi = u32(win.HIWORD(wp))
-		r := (^win.RECT)(uintptr(lp))
-		win.SetWindowPos(hwnd, nil, r.left, r.top, r.right - r.left, r.bottom - r.top, win.SWP_NOZORDER | win.SWP_NOACTIVATE)
-		apply_dpi(app)
-		if app.dib != nil { dib_create(app); render(app, false) } // on screen: re-make the pixels at the new size
+		close_window(app)
 		return 0
 
 	case win.WM_DESTROY:
@@ -406,60 +241,18 @@ wnd_proc :: proc "system" (hwnd: win.HWND, msg: u32, wp: win.WPARAM, lp: win.LPA
 	return win.DefWindowProcW(hwnd, msg, wp, lp)
 }
 
+// Does what the user asked for in the window.
 @(private)
-mouse_at :: proc(app: ^App, x, y: f32) {
-	app.ui.mx, app.ui.my = x / app.ui.s, y / app.ui.s
-}
-
-@(private)
-render :: proc(app: ^App, meter_tick: bool) {
-	if app.canvas.px == nil do return
-	m := Panel_Model{
-		params = &app.cfg.params,
-		status = app.status,
-		status_kind = app.status_kind,
-		notice = string(app.notice_buf[:app.notice_len]),
-		hotkeys = app.cfg.hotkeys,
-		hotkey_taken = app.hotkey_taken,
-		muted = app.muted,
-		ptt = ptt_mode(app),
-		talking = app.ptt_held,
+edit_apply :: proc(app: ^App, e: ^Edit) {
+	res := &e.res
+	app.capturing = e.capturing
+	if res.params {
+		app.cfg.params = e.params
+		params_changed(app)
 	}
-	d := &app.devices
-	playback := d.playback[:d.playback_count]
-	m.capture, m.capture_sel = name_list(app.capture_names[:], default_label(app.default_bufs[0][:], d.capture[:d.capture_count]), d.capture[:d.capture_count], &app.cfg.devices.capture)
-	m.playback, m.playback_sel = name_list(app.playback_names[:], "Auto (VB-Cable)", playback, &app.cfg.devices.playback, cable_count(playback) == 1)
-	m.monitor = {
-		on = &app.cfg.monitor.on, volume_db = &app.cfg.monitor.volume_db,
-		status = app.monitor_text, status_kind = app.monitor_kind,
-	}
-	m.monitor.devices, m.monitor.sel = name_list(app.monitor_names[:], default_label(app.default_bufs[1][:], playback), playback, &app.cfg.monitor.device, true)
-	m.close_to_tray = !app.cfg.close_quits
-	m.start_with_windows = app.cfg.start_with_windows
-	m.autostart_allowed = config.AUTOSTART_ALLOWED
-	if meter_tick {
-		now := time.tick_now()
-		m.dt = f32(time.duration_seconds(time.tick_diff(app.last_tick, now)))
-		app.last_tick = now
-		m.stats, m.stats_new = shared.meters_load(app.meters), true
-	}
-
-	// The panel lists what it draws and canvas_end repaints only what differs from the last
-	// frame: a few segments on a meter tick, nothing when the mouse moved over nothing.
-	canvas_begin(&app.canvas)
-	res := panel_frame(&app.ui, &app.panel, &m)
-	dirty := canvas_end(&app.canvas)
-	for c in dirty.rects[:dirty.n] {
-		rect := win.RECT{c.x0, c.y0, c.x1, c.y1}
-		win.InvalidateRect(app.hwnd, &rect, false)
-	}
-
-	if res.minimize do show_window(app, false)
-	if res.close do win.PostMessageW(app.hwnd, win.WM_CLOSE, 0, 0)
-	if res.params do params_changed(app)
 	if res.mute do set_mute(app, !app.muted)
-	if res.close_to_tray_flip { app.cfg.close_quits = !app.cfg.close_quits; arm_save(app); render(app, false) }
-	if res.autostart_flip { set_autostart(app, !app.cfg.start_with_windows); render(app, false) }
+	if res.close_to_tray_flip { app.cfg.close_quits = !app.cfg.close_quits; arm_save(app) }
+	if res.autostart_flip do set_autostart(app, !app.cfg.start_with_windows)
 	if res.open_config && app.cfg_path[0] != 0 do win.ShellExecuteW(nil, win.L("open"), cstring16(&app.cfg_path[0]), nil, nil, win.SW_SHOWNORMAL)
 	if res.hotkey_set {
 		config.hotkey_assign(&app.cfg.hotkeys, res.hotkey_action, res.hotkey)
@@ -467,154 +260,60 @@ render :: proc(app: ^App, meter_tick: bool) {
 	}
 	capture_sync(app, res.hotkey_set)
 	if res.capture >= 0 || res.playback >= 0 {
-		if res.capture >= 0 do config.name_set(&app.cfg.devices.capture, res.capture == 0 ? "" : m.capture[res.capture])
-		if res.playback >= 0 do config.name_set(&app.cfg.devices.playback, res.playback == 0 ? "" : m.playback[res.playback])
+		if res.capture >= 0 do app.cfg.devices.capture = e.capture
+		if res.playback >= 0 do app.cfg.devices.playback = e.playback
 		if !reconcile(app) do retry_arm(app)
 		arm_save(app)
-		render(app, false)
 	}
 	if res.monitor || res.monitor_dev >= 0 {
-		if res.monitor_dev >= 0 do config.name_set(&app.cfg.monitor.device, res.monitor_dev == 0 ? "" : m.monitor.devices[res.monitor_dev])
+		if res.monitor do app.cfg.monitor.on, app.cfg.monitor.volume_db = e.monitor_on, e.monitor_db
+		if res.monitor_dev >= 0 do app.cfg.monitor.device = e.monitor_dev
 		app.monitor_losses = 0
 		reconcile_monitor(app)
 		arm_save(app)
-		render(app, false)
 	}
+	// Last: these can end voz.
+	if res.hide do show_window(app, false)
+	if res.close do close_window(app)
+	repaint(app)
 }
 
-// A dropdown's items: first, then the device names, with the saved one selected (else first).
-// no_cable leaves out VB-Cable inputs: monitoring into the cable would double the voice in calls.
+// Closing hides voz to the tray, unless the user wants it to quit.
 @(private)
-name_list :: proc(buf: []string, first: string, devs: []audio.Device_Info, saved: ^config.Name, no_cable := false) -> (names: []string, sel: int) {
-	buf[0] = first
-	n := 1
-	for &dev in devs {
-		name := audio.device_name(&dev)
-		if no_cable && audio.is_cable_input(name) do continue
-		buf[n] = name
-		n += 1
-	}
-	names = buf[:n]
-	want := config.name_string(saved)
-	if len(want) > 0 do for name, i in names[1:] do if name == want do sel = i + 1
-	return
+close_window :: proc(app: ^App) {
+	if app.cfg.close_quits do win.DestroyWindow(app.hwnd)
+	else do show_window(app, false)
 }
 
-// "Default (Yeti Stereo Microphone)": the list's first entry, naming what it follows now.
-@(private)
-default_label :: proc(buf: []u8, devs: []audio.Device_Info) -> string {
-	dev := audio.device_default(devs)
-	if dev == nil do return "Default"
-	n := copy(buf, "Default (")
-	name := audio.device_name(dev)
-	n += copy(buf[n:], audio.is_cable_input(name) ? "VB-Cable" : device_short(name))
-	if n + 1 > len(buf) do return "Default"
-	n += copy(buf[n:], ")")
-	return string(buf[:n])
-}
-
-// With one cable, "Auto (VB-Cable)" is that cable, so the list leaves out its own entry.
-@(private)
-cable_count :: proc(devs: []audio.Device_Info) -> (n: int) {
-	for &dev in devs do if audio.is_cable_input(audio.device_name(&dev)) do n += 1
-	return
-}
-
-@(private)
-apply_dpi :: proc(app: ^App) {
-	s := f32(app.dpi) / 96
-	app.ui.s = s
-	fonts_init(&app.fonts, s)
-	glyph_cache_reset(&app.gc)
-	recorder_invalidate(&app.rec) // same Font pointers, different glyphs
-
-	// No frame (WM_NCCALCSIZE), so the window is exactly the panel. SWP_FRAMECHANGED makes
-	// Windows re-ask WM_NCCALCSIZE after creation.
-	w, h := i32(PANEL_W * s + 0.5), i32(PANEL_H * s + 0.5)
-	win.SetWindowPos(app.hwnd, nil, 0, 0, w, h, win.SWP_NOZORDER | win.SWP_NOMOVE | win.SWP_NOACTIVATE | win.SWP_FRAMECHANGED)
-}
-
-@(private)
-dib_create :: proc(app: ^App) {
-	dib_destroy(app)
-	w, h := i32(PANEL_W * app.ui.s + 0.5), i32(PANEL_H * app.ui.s + 0.5)
-	bmi := win.BITMAPINFO{bmiHeader = {
-		biSize = size_of(win.BITMAPINFOHEADER), biWidth = w, biHeight = -h, // top-down
-		biPlanes = 1, biBitCount = 32, biCompression = win.BI_RGB,
-	}}
-	bits: rawptr
-	app.dib = win.CreateDIBSection(nil, &bmi, win.DIB_RGB_COLORS, &bits, nil, 0)
-	if app.dib == nil do return
-	app.mem_dc = win.CreateCompatibleDC(nil)
-	win.SelectObject(app.mem_dc, win.HGDIOBJ(app.dib))
-	app.canvas = {px = ([^]u32)(bits), w = w, h = h, rec = &app.rec}
-	canvas_full_clip(&app.canvas)
-	recorder_invalidate(&app.rec) // new pixels: nothing is on them yet
-}
-
-@(private)
-dib_destroy :: proc(app: ^App) {
-	if app.mem_dc != nil do win.DeleteDC(app.mem_dc)
-	if app.dib != nil do win.DeleteObject(win.HGDIOBJ(app.dib))
-	app.mem_dc, app.dib = nil, nil
-	app.canvas = {}
-}
-
-@(private)
-theme_load :: proc(app: ^App) {
-	light: u32 = 1
-	size := u32(size_of(u32))
-	win.RegGetValueW(win.HKEY_CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`,
-		"AppsUseLightTheme", win.RRF_RT_REG_DWORD, nil, &light, &size)
-	dark := light == 0
-	app.ui.th = theme_make(dark)
-
-	b := win.BOOL(dark)
-	win.DwmSetWindowAttribute(app.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &b, size_of(b))
-	corner := u32(DWMWCP_ROUND) // Win11; ignored before
-	win.DwmSetWindowAttribute(app.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, size_of(corner))
-}
-
-// Win+D minimizes without WM_SYSCOMMAND.
 @(private)
 window_shown :: proc(app: ^App) -> bool {
-	return app.visible && !win.IsIconic(app.hwnd)
+	return app.visible && !sync.atomic_load(&app.link.minimized)
 }
 
 @(private)
 show_window :: proc(app: ^App, show: bool) {
 	app.visible = show
 	if show {
+		app.front += 1
 		if !audio.engine_running(app.engine) && !reconcile(app) do retry_arm(app)
-		on_screen(app)
-		win.ShowWindow(app.hwnd, win.SW_RESTORE)
-		win.SetForegroundWindow(app.hwnd)
+		if app.view_process != nil {
+			AllowSetForegroundWindow(app.view_pid)
+			repaint(app)
+		} else if !view_start(app) {
+			app.visible = false
+			view_failed()
+		}
 	} else {
-		off_screen(app)
-		win.ShowWindow(app.hwnd, win.SW_HIDE)
-		app.panel.popup = .None
-		app.panel.capturing = false
+		app.capturing = false
 		capture_sync(app)
+		repaint(app)
 	}
-}
-
-// On screen: pixels and the meter timer. Off screen (tray, or minimized, which Win+D does without
-// WM_SYSCOMMAND): neither, just the slow health check.
-@(private)
-on_screen :: proc(app: ^App) {
-	win.KillTimer(app.hwnd, TIMER_HEALTH)
-	if app.dib == nil do dib_create(app)
-	shared.meters_reset(app.meters)
-	app.last_tick = time.tick_now()
-	render(app, false)
-	win.SetTimer(app.hwnd, TIMER_METER, METER_MS, nil)
+	health_timer(app)
 }
 
 @(private)
-off_screen :: proc(app: ^App) {
-	win.KillTimer(app.hwnd, TIMER_METER)
-	dib_destroy(app)
-	win.SetTimer(app.hwnd, TIMER_HEALTH, HEALTH_MS, nil)
+health_timer :: proc(app: ^App) {
+	win.SetTimer(app.hwnd, TIMER_HEALTH, app.visible ? HEALTH_SHOWN_MS : HEALTH_MS, nil)
 }
 
 // Devices
@@ -674,16 +373,19 @@ reconcile_open :: proc(app: ^App) -> bool {
 	if problem != "" {
 		audio.engine_stop(app.engine)
 		app.open_capture.len, app.open_playback.len = 0, 0
-		app.status, app.status_kind = problem, .Error
+		line_set(&app.status, problem)
+		app.status_kind = .Error
 		return false
 	}
 	config.name_set(&app.open_capture, audio.device_name(cap))
 	config.name_set(&app.open_playback, audio.device_name(play))
 	play_name := audio.device_name(play)
 	sent := audio.is_cable_input(play_name) ? "VB-Cable" : device_short(play_name)
-	pn := copy(app.status_buf[:], "Sending to ")
-	pn += copy(app.status_buf[pn:], sent)
-	app.status, app.status_kind = string(app.status_buf[:pn]), .Ok
+	buf: [160]u8
+	n := copy(buf[:], "Sending to ")
+	n += copy(buf[n:], sent)
+	line_set(&app.status, string(buf[:n]))
+	app.status_kind = .Ok
 	return true
 }
 
@@ -709,9 +411,11 @@ reconcile_monitor :: proc(app: ^App) {
 	if dev == nil {
 		audio.monitor_stop(e)
 		app.open_monitor.len = 0
-		app.monitor_text, app.monitor_kind = why, len(why) > 0 ? .Warn : .Ok
+		line_set(&app.monitor_text, why)
+		app.monitor_kind = len(why) > 0 ? .Warn : .Ok
 	} else {
-		app.monitor_text, app.monitor_kind = "On", .Ok
+		line_set(&app.monitor_text, "On")
+		app.monitor_kind = .Ok
 	}
 }
 
@@ -761,20 +465,20 @@ set_mute :: proc(app: ^App, on: bool) {
 	app.muted = on
 	publish(app)
 	tray_tip(app)
-	render(app, false)
+	repaint(app)
 }
 
 // Shortcuts are unregistered while the panel captures one and registered again after, or
 // when a binding changed.
 @(private)
 capture_sync :: proc(app: ^App, changed := false) {
-	if app.panel.capturing {
+	if app.capturing {
 		if !app.hotkeys_paused do hotkeys_pause(app)
 	} else if app.hotkeys_paused || changed {
 		hotkeys_register(app)
 		publish(app)
 		tray_tip(app)
-		render(app, false)
+		repaint(app)
 	}
 }
 
@@ -792,11 +496,11 @@ check_stream :: proc(app: ^App) {
 		monitor_lost(app)
 		audio.engine_enumerate(app.engine, &app.devices)
 		reconcile_monitor(app)
-		render(app, false)
+		repaint(app)
 	}
 	if app.retry_armed || audio.engine_running(app.engine) do return
 	if !reconcile(app) do retry_arm(app)
-	render(app, false)
+	repaint(app)
 }
 
 @(private)
@@ -814,9 +518,9 @@ save_now :: proc(app: ^App) {
 // Tray
 
 @(private)
-load_icon :: proc(app: ^App, metric: i32) -> win.HICON {
+load_icon :: proc(metric: i32) -> win.HICON {
 	sz := win.GetSystemMetricsForDpi(metric, win.GetDpiForSystem())
-	icon := win.HICON(win.LoadImageW(app.hinst, cast(win.wstring)win.MAKEINTRESOURCEW(ICON_ID), win.IMAGE_ICON, sz, sz, 0))
+	icon := win.HICON(win.LoadImageW(win.HINSTANCE(win.GetModuleHandleW(nil)), cast(win.wstring)win.MAKEINTRESOURCEW(ICON_ID), win.IMAGE_ICON, sz, sz, 0))
 	if icon == nil do icon = win.LoadIconW(nil, cast(win.wstring)win.MAKEINTRESOURCEW(IDI_APPLICATION))
 	return icon
 }
@@ -901,16 +605,5 @@ tray_menu :: proc(app: ^App, x, y: i32) {
 set_bypass :: proc(app: ^App, on: bool) {
 	app.cfg.params.bypass = on
 	params_changed(app)
-	render(app, false)
-}
-
-@(private)
-wstr_is :: proc(w: win.wstring, s: string) -> bool {
-	p := ([^]u16)(rawptr(w))
-	i := 0
-	for ch in transmute([]u8)s {
-		if p[i] != u16(ch) do return false
-		i += 1
-	}
-	return p[i] == 0
+	repaint(app)
 }

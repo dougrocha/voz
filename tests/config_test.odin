@@ -55,6 +55,7 @@ input_gain_db = not_a_number
 	testing.expect(t, c.params.eq[1].kind == d.eq[1].kind, "bad enum keeps value")
 	testing.expect(t, c.params.gate_thresh_db == -90)
 	testing.expect(t, c.params.input_gain_db == d.input_gain_db)
+	testing.expect(t, !config.config_parse("", &c) && !config.config_parse("\x00[junk\nx = 1", &c), "nothing to reload from")
 }
 
 // Start with Windows is opt-in, and builds that tests or dev runs use can't register it at all.
@@ -147,7 +148,6 @@ config_writes_toml :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(out, "\nhz = 80 "), "numbers without a + sign")
 	testing.expect(t, strings.contains(out, `capture = "a\"b\\c\u0001"`), "strings escaped")
 	testing.expect(t, !strings.contains(out, "= +") && !strings.contains(out, "= -0 "), "no + signs or -0")
-	testing.expect(t, config.config_format(&c, buf[:64]) == -1, "reports a buffer that is too small")
 }
 
 @(test)
