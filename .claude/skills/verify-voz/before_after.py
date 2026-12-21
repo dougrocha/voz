@@ -12,8 +12,10 @@ out.mkdir(parents=True, exist_ok=True)
 for p in sorted(old | new):
     a = Image.open(before / p).convert("RGB") if p in old else None
     b = Image.open(after / p).convert("RGB") if p in new else None
+    target = out / "-".join(p.parts)
     if a and b and a.size == b.size:
         if max(hi for _, hi in ImageChops.difference(a, b).getextrema()) <= 2:
+            target.unlink(missing_ok=True)  # left from an earlier run
             continue
     sheet = Image.new("RGB", (sum(i.width for i in (a, b) if i) + 16, max(i.height for i in (a, b) if i)), "magenta")
     x = 0
@@ -21,7 +23,6 @@ for p in sorted(old | new):
         if i:
             sheet.paste(i, (x, 0))
             x += i.width + 16
-    target = out / "-".join(p.parts)
     sheet.save(target)
     print("changed" if a and b else "added" if b else "removed", target)
 print(f"{len(old | new)} pictures looked at")

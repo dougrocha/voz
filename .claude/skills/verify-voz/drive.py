@@ -23,7 +23,7 @@ class Proc:
     def kill(s): k.TerminateProcess(s.h,1)
 os.environ['VOZ_CONFIG_DIR']=cfg
 t0=time.perf_counter()
-p=Proc()
+p=Proc(); q=None
 h=k.OpenProcess(0x1F0FFF,False,p.pid)
 def mem():
     m=PMC(); m.cb=C.sizeof(m); ps.GetProcessMemoryInfo(C.c_void_p(h),C.byref(m),m.cb); return f'ws {m.ws/1048576:.1f} MB, private {m.priv/1048576:.1f} MB'
@@ -65,7 +65,7 @@ def click(x,y):
     time.sleep(.5)
 try:
     shown(True); print(f'window after {time.perf_counter()-t0:.3f}s'); time.sleep(2)
-    if p.poll() is not None: print('EXITED',p.returncode); sys.exit(1)
+    if p.poll() is not None: sys.exit('voz exited at once: is another voz running?')
     print('windows',wins()); print('open host:',mem())
     hh=h; ks=kids(); print('window processes',len(ks))
     if ks:
@@ -81,9 +81,10 @@ try:
     print(); r2=W.RECT(); u.GetWindowRect(main(),C.byref(r2)); print('same place',(r.left,r.top)==(r2.left,r2.top)); shot('reopened')
     u.PostMessageW(main(),0x112,0xF020,0); shown(False); print('taskbar minimize hides:',not main())
     time.sleep(3); print('tray:',mem()); c=cpu(); time.sleep(5); print(f'tray cpu {(cpu()-c)/5*100:.2f}% of a core')
-    Proc(); shown(True); print('second launch shows it:',bool(main()))
+    q=Proc(); shown(True); print('second launch shows it:',bool(main()))
     u.PostMessageW(host(),0x2,0,0) if False else None
 finally:
     alive=p.poll() is None; print('alive at end:',alive)
-    if alive: p.kill()
+    for x in (p,q):
+        if x and x.poll() is None: x.kill()
 print(open(os.path.join(cfg,'voz.toml'),encoding='utf-8').read()[:150])

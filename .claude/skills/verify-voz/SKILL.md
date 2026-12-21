@@ -17,11 +17,12 @@ After any visual change, take both sets, read every picture in `changed`, and te
 
 ## The real app
 
-`python .claude/skills/verify-voz/drive.py <full path to voz.exe> <tag> <full path to an empty folder>`
+`python .claude/skills/verify-voz/drive.py "$PWD/build/voz-debug.exe" <tag> "$PWD/build/drive"`
 
-It runs voz on a hidden desktop: shows, hides, minimises, reopens and starts it twice, prints memory and CPU, and saves pictures in `<folder>/live`. It stops only what it started.
+It runs voz on a hidden desktop: shows, hides, minimises, reopens and starts it twice, prints memory and CPU, and saves pictures in `build/drive/live`, named after the tag. It stops only what it started.
 
-- Build the exe with `odin run tools/build -- build`, never `release`: that replaces the user's voz.exe.
+- Build the exe first with `odin run tools/build -- build`, never `release`: that replaces the user's voz.exe. Don't drive a release exe either: starting one with the test settings removes the user's Start with Windows entry.
+- Only one voz runs at a time. If the user's is running, the script stops with a message: ask them to quit it, never stop it yourself.
 - Never start voz on the user's desktop, and keep push-to-talk bound in the test settings, or the live microphone goes to VB-Cable.
 - Can't be checked there: coming to the front, real shortcuts, unplugging a device. Say so.
 
