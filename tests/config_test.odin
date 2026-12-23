@@ -1,7 +1,9 @@
 package tests
 
+import "core:os"
 import "core:strings"
 import "core:testing"
+import "core:unicode/utf16"
 
 import "../config"
 import "../dsp"
@@ -212,4 +214,65 @@ hotkeys_as_text :: proc(t: ^testing.T) {
 	out: [config.MAX_FILE]u8
 	n := config.config_format(&c, out[:])
 	testing.expect(t, strings.contains(string(out[:n]), `toggle_bypass = "Ctrl+Alt+M"`))
+}
+
+// A config.Path for name in dir.
+path_in :: proc(dir, name: string) -> (p: config.Path, s: string) {
+	s = strings.concatenate({dir, "/", name}, context.temp_allocator)
+	when ODIN_OS == .Windows do utf16.encode_string(p[:len(p) - 1], s)
+	else do copy(p[:len(p) - 1], s)
+	return
+}
+_ :: utf16 // used only on Windows
+
+@(test)
+config_load_and_save_on_disk :: proc(t: ^testing.T) {
+	dir, err := os.make_directory_temp("", "voz-test-*", context.temp_allocator)
+	if !testing.expect(t, err == nil) do return
+	defer os.remove_all(dir)
+	toml, toml_file := path_in(dir, "voz.toml")
+	_, ini_file := path_in(dir, "voz.ini")
+	load :: proc(path: ^config.Path) -> (config.Load, config.Config) {
+		c := config.config_default()
+		return config.config_load(path, &c), c
+	}
+
+	got, c := load(&toml)
+	testing.expect_value(t, got, config.Load.Missing)
+	testing.expect(t, !os.exists(toml_file), "a first run writes nothing")
+
+	testing.expect(t, os.write_entire_file(ini_file, "highpass_hz = +123\n") == nil)
+	got, c = load(&toml)
+	testing.expect_value(t, got, config.Load.Loaded)
+	testing.expect(t, c.params.highpass_hz == 123 && os.exists(toml_file), "voz.ini carried over")
+
+	c.hotkeys[.Push_To_Talk] = {{}, .F13}
+	testing.expect(t, config.config_save(&toml, &c))
+	got2, back := load(&toml)
+	testing.expect(t, got2 == .Loaded && back == c, "what was saved")
+
+	// There, but with nothing to read: voz.ini beside it isn't used instead, and it is left alone.
+	for text in ([]string{"", "\x00\x00\x00\x00", "# only a note\n"}) {
+		testing.expect(t, os.write_entire_file(toml_file, text) == nil)
+		got, c = load(&toml)
+		testing.expectf(t, got == .Unusable && c == config.config_default(), "%q: %v", text, got)
+		left, _ := os.read_entire_file(toml_file, context.temp_allocator)
+		testing.expectf(t, string(left) == text, "%q was rewritten", text)
+	}
+
+	// A long file is read to the end, and one too long for that isn't read in part.
+	Long :: struct { size: int, want: config.Load }
+	for l in ([]Long{{10_000, .Loaded}, {config.MAX_FILE, .Unusable}}) {
+		long := strings.concatenate({"bypass = true\n#", strings.repeat("-", l.size, context.temp_allocator), "\nhighpass.hz = 200\n"}, context.temp_allocator)
+		testing.expect(t, os.write_entire_file(toml_file, long) == nil)
+		got, c = load(&toml)
+		testing.expect_value(t, got, l.want)
+		testing.expect(t, got == .Loaded ? c.params.highpass_hz == 200 : !c.params.bypass)
+	}
+
+	// Can't be read or written at all.
+	testing.expect(t, os.remove(toml_file) == nil && os.make_directory(toml_file) == nil)
+	got, c = load(&toml)
+	testing.expect_value(t, got, config.Load.Unusable)
+	testing.expect(t, !config.config_save(&toml, &c), "a failed save says so")
 }

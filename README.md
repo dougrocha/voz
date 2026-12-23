@@ -33,8 +33,9 @@ On the Settings page, click a row and press keys to bind Bypass, Mute or Push to
 clears. Typing keys need Ctrl, Alt or Win; F-keys, media keys and Pause work alone. Nothing is bound by default.
 Bindings are saved under `[hotkeys]`, for example `toggle_bypass = "Ctrl+Shift+B"`.
 
-Mute is in the title bar and the tray menu, and always starts off. With Push to talk bound, the output
-stays muted except while the key is held. Mute wins over it.
+Mute is in the title bar and the tray menu, and starts off. If `voz.toml` is there at start but no setting can be
+read from it, voz starts muted with its window open, since push to talk may have been bound. With Push to talk
+bound, the output stays muted except while the key is held. Mute wins over it.
 
 ## Hear yourself
 

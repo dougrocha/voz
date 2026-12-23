@@ -48,8 +48,15 @@ config_read :: proc(path: ^Path, out: ^Config) -> (ok, found: bool) {
 
 	buf: [MAX_FILE]u8
 	got: win.DWORD
-	if !win.ReadFile(h, &buf[0], MAX_FILE, &got, nil) do return
+	if !win.ReadFile(h, &buf[0], MAX_FILE, &got, nil) || got == MAX_FILE do return
 	return true, config_parse(string(buf[:got]), out)
+}
+
+// True only when there is no file at path, not when there is one that can't be opened.
+config_missing :: proc(path: ^Path) -> bool {
+	if win.GetFileAttributesW(win.wstring(&path[0])) != win.INVALID_FILE_ATTRIBUTES do return false
+	err := win.GetLastError()
+	return err == win.ERROR_FILE_NOT_FOUND || err == win.ERROR_PATH_NOT_FOUND
 }
 
 // Writes voz.toml.tmp then renames over voz.toml, so a crash never leaves a torn file.
@@ -63,7 +70,8 @@ config_save :: proc(path: ^Path, c: ^Config) -> bool {
 		win.CREATE_ALWAYS, win.FILE_ATTRIBUTE_NORMAL, nil)
 	if h == win.INVALID_HANDLE_VALUE do return false
 	wrote: win.DWORD
-	ok := win.WriteFile(h, &buf[0], win.DWORD(n), &wrote, nil) && int(wrote) == n
+	// Flushed, or a power cut can leave the renamed file empty.
+	ok := win.WriteFile(h, &buf[0], win.DWORD(n), &wrote, nil) && int(wrote) == n && win.FlushFileBuffers(h)
 	win.CloseHandle(h)
 	if !ok do return false
 	return bool(win.MoveFileExW(win.wstring(&tmp[0]), win.wstring(&path[0]), win.MOVEFILE_REPLACE_EXISTING))

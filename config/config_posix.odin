@@ -47,8 +47,14 @@ config_read :: proc(path: ^Path, out: ^Config) -> (ok, found: bool) {
 
 	buf: [MAX_FILE]u8
 	got := posix.read(fd, &buf[0], MAX_FILE)
-	if got < 0 do return
+	if got < 0 || got == MAX_FILE do return
 	return true, config_parse(string(buf[:got]), out)
+}
+
+// True only when there is no file at path, not when there is one that can't be opened.
+config_missing :: proc(path: ^Path) -> bool {
+	st: posix.stat_t
+	return posix.stat(cstring(&path[0]), &st) != .OK && posix.errno() == .ENOENT
 }
 
 // Writes voz.toml.tmp then renames over voz.toml, so a crash never leaves a torn file.
@@ -61,7 +67,8 @@ config_save :: proc(path: ^Path, c: ^Config) -> bool {
 	fd := posix.open(cstring(&tmp[0]), {.WRONLY, .CREAT, .TRUNC}, posix.mode_t{.IRUSR, .IWUSR, .IRGRP, .IROTH})
 	if fd < 0 do return false
 	wrote := posix.write(fd, &buf[0], uint(n))
+	flushed := posix.fsync(fd) == .OK // or a power cut can leave the renamed file empty
 	posix.close(fd)
-	if int(wrote) != n do return false
+	if int(wrote) != n || !flushed do return false
 	return libc.rename(cstring(&tmp[0]), cstring(&path[0])) == 0
 }

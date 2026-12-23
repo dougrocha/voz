@@ -21,6 +21,7 @@ WM_APP_SHOW        :: win.WM_APP + 3
 @(private) TIMER_PTT       :: 7
 
 @(private) SAVE_MS      :: 1000 // debounce after the last edit
+@(private) SAVE_RETRY_MS :: 5000 // the file couldn't be written, e.g. another program holds it
 @(private) DEVCHANGE_MS :: 500  // WM_DEVICECHANGE arrives in bursts
 @(private) RETRY_MS     :: 2000 // device missing: try to reopen
 @(private) RETRY_MAX    :: 30   // fast tries, then RETRY_SLOW_MS until audio opens
@@ -510,8 +511,13 @@ arm_save :: proc(app: ^App) {
 
 @(private)
 save_now :: proc(app: ^App) {
-	if app.save_pending && app.cfg_path[0] != 0 && config.config_save(&app.cfg_path, &app.cfg) do app.cfg_disk = app.cfg
-	app.save_pending = false
+	if !app.save_pending || app.cfg_path[0] == 0 do return
+	if config.config_save(&app.cfg_path, &app.cfg) {
+		app.cfg_disk = app.cfg
+		app.save_pending = false
+	} else {
+		win.SetTimer(app.hwnd, TIMER_SAVE, SAVE_RETRY_MS, nil)
+	}
 }
 
 // Tray

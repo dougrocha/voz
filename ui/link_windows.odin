@@ -44,7 +44,7 @@ State :: struct {
 	monitor_text: Line, // why the monitor isn't playing
 	monitor_kind: Status_Kind,
 	hotkey_taken: [config.Hotkey_Action]bool,
-	muted:        bool, // the Mute switch. Not saved: voz never starts silent by surprise.
+	muted:        bool, // the Mute switch. Not saved; on at start only when voz.toml can't be used.
 	ptt_on:       bool, // push-to-talk is bound and registered
 	ptt_held:     bool, // its key is down
 	visible:      bool, // wanted on screen

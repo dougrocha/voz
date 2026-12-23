@@ -31,7 +31,10 @@ main :: proc() {
 	}
 
 	g_app.cfg = config.config_default()
-	first_run := !(config.config_path(&g_app.cfg_path) && config.config_load(&g_app.cfg_path, &g_app.cfg))
+	load := config.Load.Missing
+	if config.config_path(&g_app.cfg_path) do load = config.config_load(&g_app.cfg_path, &g_app.cfg)
+	// A voz.toml that can't be used may have bound push to talk: defaults alone would open the mic.
+	g_app.muted = load == .Unusable
 
 	shared.exchange_init(&g_exchange, g_app.cfg.params)
 	g_app.exchange = &g_exchange
@@ -53,7 +56,8 @@ main :: proc() {
 		context.temp_allocator = mem.panic_allocator()
 	}
 
-	if !ui.ui_init(&g_app, !ui.launched_to_tray() && (first_run || !g_app.cfg.start_minimized)) {
+	show := load == .Unusable || !ui.launched_to_tray() && (load == .Missing || !g_app.cfg.start_minimized)
+	if !ui.ui_init(&g_app, show) {
 		win.MessageBoxW(nil, "Couldn't create the window.", "voz", win.MB_ICONERROR)
 		return
 	}

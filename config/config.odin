@@ -14,7 +14,7 @@ import "../dsp"
 // Everything is table driven over byte offsets into Config, so adding a field is one line.
 // No heap: parsing reads a caller-provided buffer, formatting writes into one.
 
-MAX_FILE :: 8 * 1024
+MAX_FILE :: 64 * 1024 // a longer file isn't read at all, rather than cut short
 NAME_MAX :: 255
 
 Name :: struct {
@@ -60,19 +60,25 @@ config_default :: proc "contextless" () -> Config {
 	return {params = dsp.params_default(), monitor = {volume_db = dsp.MONITOR_DB_DEFAULT}, start_minimized = false, close_quits = true, start_with_windows = false} // debug defaults: window shows, close quits
 }
 
+Load :: enum u8 {
+	Loaded,
+	Missing,  // neither voz.toml nor voz.ini: a first run
+	Unusable, // there is a voz.toml, but no setting can be read from it
+}
+
 // Applies voz.toml onto out (which should hold defaults). If there is none yet, migrates voz.ini
-// from the same folder: reads it and writes voz.toml, leaving voz.ini as it was. False if neither
-// can be read.
-config_load :: proc(path: ^Path, out: ^Config) -> bool {
-	if ok, _ := config_read(path, out); ok do return true
+// from the same folder: reads it and writes voz.toml, leaving voz.ini as it was.
+config_load :: proc(path: ^Path, out: ^Config) -> Load {
+	if ok, found := config_read(path, out); ok && found do return .Loaded
+	if !config_missing(path) do return .Unusable
 	old := path^
 	l := 0
 	for old[l] != 0 do l += 1
-	if l < 5 do return false
+	if l < 5 do return .Missing
 	old[l - 4], old[l - 3], old[l - 2], old[l - 1] = 'i', 'n', 'i', 0 // ".toml" -> ".ini"
-	if ok, _ := config_read(&old, out); !ok do return false
+	if ok, _ := config_read(&old, out); !ok do return .Missing
 	config_save(path, out)
-	return true
+	return .Loaded
 }
 
 // path + ".tmp", which config_save writes and then renames; ok is false if it doesn't fit.
