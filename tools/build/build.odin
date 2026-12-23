@@ -27,7 +27,7 @@ usage :: proc() {
 	fmt.eprintln("  build            debug build: build/voz-debug.exe")
 	fmt.eprintln("  run [args]       build, then run it")
 	fmt.eprintln("  release          optimized voz.exe, the one that can start with Windows")
-	fmt.eprintln("  test             all tests, and that every tool compiles")
+	fmt.eprintln("  test             all tests, and that voz and every tool compile")
 	fmt.eprintln("  snapshot <dir> [scale]   draw every page to PNGs")
 	fmt.eprintln("  bench [args]     time the DSP chain and startup")
 	fmt.eprintln("veil: the checkout in VOZ_VEIL as it is, else commit", VEIL_COMMIT, "from ../veil")
@@ -152,14 +152,19 @@ main :: proc() {
 	case "test":
 		ok = odin("test", "tests", "build/tests.exe", flags)
 		ok &= odin("test", "tests/ui", "build/tests-ui.exe", flags)
+		// No test imports main.odin, and only a ship build has the release-only code.
+		check :: proc(pkg: string, flags: []string, more: ..string) -> bool {
+			command := make([dynamic]string, context.temp_allocator)
+			append(&command, "odin", "check", path(ROOT, pkg))
+			append(&command, ..flags)
+			append(&command, ..more)
+			return run(..command[:])
+		}
+		ok &= check(".", flags, "-debug")
+		ok &= check(".", flags, NO_LAYERS, "-define:VOZ_SHIP=true")
 		tools, err := os.read_all_directory_by_path(path(ROOT, "tools"), context.temp_allocator)
 		ok &= err == nil
-		for tool in tools do if tool.type == .Directory {
-			command := make([dynamic]string, context.temp_allocator)
-			append(&command, "odin", "check", path(ROOT, "tools", tool.name))
-			append(&command, ..flags)
-			ok &= run(..command[:])
-		}
+		for tool in tools do if tool.type == .Directory do ok &= check(path("tools", tool.name), flags)
 	case "snapshot":
 		if len(rest) == 0 do break
 		ok = odin("build", "tools/snapshot", "build/snapshot.exe", flags) && start("build/snapshot.exe", rest)
