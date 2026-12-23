@@ -334,6 +334,16 @@ chain_suspend_ns :: proc "contextless" (ch: ^Chain) {
 	ch.gate.voice_mode = false // no VAD: fall back to the level gate
 }
 
+// No stale audio from RNNoise's overlap buffers or the dry delay.
+@(private)
+ns_restart :: proc "contextless" (ch: ^Chain) {
+	rnnoise_init(ch.ns, nil)
+	ch.ns_dry = {}
+	ch.ns_pos = 0
+	ch.vad = 0
+	ch.gate.voice_open = false
+}
+
 // Mute: a short ramp to silence and back, so push-to-talk doesn't click.
 MUTE_RAMP_MS :: 5
 
@@ -411,6 +421,13 @@ chain_reset_state :: proc "contextless" (ch: ^Chain) {
 	ch.limiter.gain   = 1
 	ch.mute_gain      = ch.mute ? 0 : 1
 	ch.in_peak, ch.out_peak = 0, 0
+	ch.comp.gr_db, ch.limiter.gr_db = 0, 0
+}
+
+@(private)
+all_finite :: proc "contextless" (block: []f32) -> bool {
+	for s in block do if !(abs(s) <= max(f32)) do return false
+	return true
 }
 
 // In place, mono. len(block) <= MAX_BLOCK.
@@ -431,6 +448,13 @@ chain_process :: proc "contextless" (ch: ^Chain, block: []f32) {
 
 	scale(block, ch.output_gain)
 	if ch.limiter_on do limiter_block(&ch.limiter, block)
+	// A NaN or Inf stays in the filter and envelope state for good: drop the block and start over.
+	// Checked before mute, which would hide it.
+	if !all_finite(block) {
+		for &s in block do s = 0
+		chain_reset_state(ch)
+		if ch.ns_run do ns_restart(ch)
+	}
 	mute_block(ch, block)
 	ch.out_peak = clamp_peak(block)
 }

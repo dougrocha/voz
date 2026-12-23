@@ -8,6 +8,7 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 
+import "../config"
 import "../dsp"
 import "../shared"
 
@@ -56,6 +57,13 @@ run :: proc(t: ^testing.T, ch: ^dsp.Chain, sig: Signal, amp: f32, seconds: f32, 
 
 SIZES := []int{1, 31, 32, 33, 480, dsp.MAX_BLOCK, 7, 256}
 
+// Finite coefficients with the poles inside the unit circle, and finite state. The output can't
+// show it: it is clamped, and a chain that goes bad starts over.
+filter_sound :: proc(f: dsp.Biquad) -> bool {
+	for v in ([]f32{f.b0, f.b1, f.b2, f.a1, f.a2, f.z1, f.z2}) do if !(abs(v) <= max(f32)) do return false
+	return abs(f.a2) < 1 && abs(f.a1) < 1 + f.a2
+}
+
 @(test)
 chain_every_eq_kind_and_extremes :: proc(t: ^testing.T) {
 	p := dsp.params_default()
@@ -73,6 +81,18 @@ chain_every_eq_kind_and_extremes :: proc(t: ^testing.T) {
 	dsp.chain_init(&ch, &p, FS)
 	testing.expect(t, run(t, &ch, .Noise, 1, 1, SIZES))
 	testing.expect(t, ch.eq_count == 4)
+
+	// Every kind at every limit the config lets through.
+	c := config.config_default()
+	for kind in dsp.EQ_Kind do for hz in ([]f32{0, 1e9}) do for q in ([]f32{0, 1e9}) do for gain in ([]f32{-1e9, 1e9}) {
+		for &b in c.params.eq do b = {kind, hz, q, gain}
+		config.config_sanitize(&c)
+		dsp.chain_init(&ch, &c.params, FS)
+		if !run(t, &ch, .Noise, 1, 0.1, SIZES) do return
+		sound := filter_sound(ch.highpass)
+		for i in 0 ..< ch.eq_count do sound &= filter_sound(ch.eq[ch.eq_active[i]])
+		if !testing.expectf(t, sound, "bad filter for %v", c.params.eq[0]) do return
+	}
 }
 
 @(test)
@@ -257,6 +277,35 @@ ns_overload_suspends_until_reenabled :: proc(t: ^testing.T) {
 	p.ns_on = false; dsp.chain_apply_params(&ch, &p, FS)
 	p.ns_on = true;  dsp.chain_apply_params(&ch, &p, FS)
 	testing.expect(t, ch.ns_run && !ch.ns_suspended, "toggling it back on resumes")
+}
+
+// One bad sample from the mic driver must not leave the chain broken until the devices reopen.
+@(test)
+chain_recovers_from_a_bad_sample :: proc(t: ^testing.T) {
+	st_a, st_b := dsp.rnnoise_create(nil), dsp.rnnoise_create(nil)
+	defer { dsp.rnnoise_destroy(st_a); dsp.rnnoise_destroy(st_b) }
+	Case :: struct { bad: f32, ns, highpass: bool }
+	for c in ([]Case{{math.nan_f32(), false, true}, {math.nan_f32(), false, false}, {math.inf_f32(1), false, true}, {math.nan_f32(), true, true}}) {
+		p := dsp.params_default()
+		p.ns_on, p.highpass_on, p.ns_strength = c.ns, c.highpass, 0.5
+		ch, clean: dsp.Chain
+		dsp.chain_init(&ch, &p, FS, c.ns ? st_a : nil)
+		dsp.chain_init(&clean, &p, FS, c.ns ? st_b : nil)
+		buf, ref: [480]f32
+		for block in 0 ..< 200 {
+			for &s, i in buf do s = 0.5 * math.sin(2 * math.PI * 300 * f32(block * 480 + i) / FS)
+			ref = buf
+			if block == 50 do buf[7] = c.bad
+			dsp.chain_process(&ch, buf[:])
+			dsp.chain_process(&clean, ref[:])
+			for s in buf do if !testing.expectf(t, abs(s) < 1, "%v: block %d holds %v", c, block, s) do return
+		}
+		// Long since over it: the same sound as a chain that never saw it.
+		peak, want: f32
+		for s in buf do peak = max(peak, abs(s))
+		for s in ref do want = max(want, abs(s))
+		testing.expectf(t, want > 0.01 && abs(peak - want) < 0.05 * want, "%v: peak %v, want %v", c, peak, want)
+	}
 }
 
 // The EQ page draws biquad_db, so it has to match the filter design.

@@ -21,6 +21,21 @@ cable_output_filter :: proc(t: ^testing.T) {
 	testing.expect(t, !audio.is_cable_input("Speakers (Realtek Audio)"))
 }
 
+// Once re-enabled, suppression gets as many slow callbacks as it did the first time.
+@(test)
+overload_guard_starts_over_after_suspending :: proc(t: ^testing.T) {
+	e := new(audio.Engine)
+	defer free(e)
+	e.cycle_budget = 1 // cycles per frame
+	for round in 1 ..= 2 {
+		e.chain.ns_run, e.chain.ns_suspended = true, false
+		for block in 1 ..= audio.OVERLOAD_BLOCKS {
+			audio.overload_guard(e, 1000, 480)
+			testing.expectf(t, e.chain.ns_suspended == (block == audio.OVERLOAD_BLOCKS), "round %d, slow callback %d", round, block)
+		}
+	}
+}
+
 // The overload guard's cycle counter rate, measured from two readings instead of a sleep,
 // must be the rate the sleeping measurement gives.
 @(test)

@@ -155,7 +155,7 @@ KEYS := [?]Setting{
 
 	{.Eq, "kind",    .EQ_Kind, EB + offset_of(dsp.EQ_Band, kind),    "", "kind"},
 	{.Eq, "hz",      .F32,     EB + offset_of(dsp.EQ_Band, freq_hz), "20 .. 21600", "hz"},
-	{.Eq, "q",       .F32,     EB + offset_of(dsp.EQ_Band, q),       "0.1 .. 10; higher is narrower", "q"},
+	{.Eq, "q",       .F32,     EB + offset_of(dsp.EQ_Band, q),       "0.1 .. 10; higher is narrower; shelf slope up to 1", "q"},
 	{.Eq, "gain_db", .F32,     EB + offset_of(dsp.EQ_Band, gain_db), "-24 .. 24", "db"},
 
 	{.Compressor, "on",           .Bool, P + offset_of(dsp.Params, comp_on),         "", "comp_on"},
@@ -200,6 +200,7 @@ config_merge :: proc(c, was, now: ^Config) {
 		a, b := rawptr(uintptr(was) + at), rawptr(uintptr(now) + at)
 		if mem.compare_ptrs(a, b, SIZE[key.kind]) != 0 do mem.copy(rawptr(uintptr(c) + at), b, SIZE[key.kind])
 	}
+	config_sanitize(c) // a q and a kind from different sides may not fit together
 }
 
 // Parse
@@ -462,7 +463,8 @@ config_sanitize :: proc "contextless" (c: ^Config) {
 	for &b in p.eq {
 		if u8(b.kind) > u8(max(dsp.EQ_Kind)) do b.kind = .Off
 		fix(&b.freq_hz, 20, nyq, 1000)
-		fix(&b.q,     0.1, 10, 1)
+		// A shelf's q is its slope: much over 1 and the filter design takes the root of a negative number.
+		fix(&b.q,     0.1, b.kind == .Low_Shelf || b.kind == .High_Shelf ? 1 : 10, 1)
 		fix(&b.gain_db, -24, 24, 0)
 	}
 	fix(&p.comp_thresh_db,  -60, 0, -20)

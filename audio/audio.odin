@@ -198,16 +198,22 @@ data_callback :: proc "c" (dev: ^ma.device, output, input: rawptr, frames: u32) 
 	}
 
 	// Overload guard: only RNNoise is heavy enough to matter, so only it gets switched off.
-	if e.chain.ns_run && e.cycle_budget != 0 {
-		if f64(intrinsics.read_cycle_counter() - t0) > e.cycle_budget * f64(frames) {
-			e.over_count += 1
-			if e.over_count >= OVERLOAD_BLOCKS do dsp.chain_suspend_ns(&e.chain)
-		} else {
-			e.over_count = 0
-		}
-	}
+	if e.chain.ns_run && e.cycle_budget != 0 do overload_guard(e, intrinsics.read_cycle_counter() - t0, frames)
 	shared.meters_store(e.meters, dsp.chain_stats(&e.chain))
 	if shared.ring_active(&e.mon.ring) do shared.ring_write(&e.mon.ring, out)
+}
+
+// Audio thread: counts the callbacks in a row that took too long, given the cycles one took.
+overload_guard :: proc "contextless" (e: ^Engine, cycles: i64, frames: u32) {
+	if f64(cycles) <= e.cycle_budget * f64(frames) {
+		e.over_count = 0
+		return
+	}
+	e.over_count += 1
+	if e.over_count >= OVERLOAD_BLOCKS {
+		dsp.chain_suspend_ns(&e.chain)
+		e.over_count = 0 // once re-enabled it gets the full run again
+	}
 }
 
 // Runs on a miniaudio thread, for either device. miniaudio has no "lost" notification: an

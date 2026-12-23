@@ -61,6 +61,28 @@ config_merge_keeps_other_changes :: proc(t: ^testing.T) {
 	testing.expect(t, c == want)
 }
 
+// Much over 1 and a shelf's filter is all NaN, however the band got there.
+@(test)
+config_shelf_slope_stops_at_one :: proc(t: ^testing.T) {
+	c := config.config_default()
+	config.config_parse("[[eq]]\nkind = \"low_shelf\"\nq = 6\n", &c) // the file, at start or on reload
+	testing.expect_value(t, c.params.eq[0].q, 1)
+
+	c.params.eq[1].q = 8 // a peak may be that narrow, until it turns into a shelf
+	config.config_sanitize(&c)
+	testing.expect_value(t, c.params.eq[1].q, 8)
+	config.config_parse("[[eq]]\n[[eq]]\nkind = \"high_shelf\"\n", &c)
+	testing.expect_value(t, c.params.eq[1].q, 1)
+
+	// The window narrows a peak that the file has meanwhile made a shelf.
+	was := config.config_default()
+	now, host := was, was
+	now.params.eq[0].q = 5
+	host.params.eq[0].kind = .Low_Shelf
+	config.config_merge(&host, &was, &now)
+	testing.expect_value(t, host.params.eq[0].q, 1)
+}
+
 @(test)
 config_ignores_junk_and_sanitizes :: proc(t: ^testing.T) {
 	c := config.config_default()

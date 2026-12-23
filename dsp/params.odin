@@ -111,13 +111,7 @@ chain_apply_params :: proc "contextless" (ch: ^Chain, p: ^Params, fs: f32) {
 	voice := p.gate_on && p.gate_voice
 	if (p.ns_on && !ch.ns_on) || (voice && !ch.gate.voice_mode) do ch.ns_suspended = false
 	run := ch.ns != nil && !ch.ns_suspended && (p.ns_on || voice)
-	if run && !ch.ns_run {
-		// Starting fresh: no stale audio from RNNoise's overlap buffers or the dry delay.
-		rnnoise_init(ch.ns, nil)
-		ch.ns_dry = {}
-		ch.ns_pos = 0
-		ch.gate.voice_open = false
-	}
+	if run && !ch.ns_run do ns_restart(ch) // starting fresh
 	ch.ns_on        = p.ns_on
 	ch.ns_run       = run
 	ch.ns_mix       = p.ns_on ? clamp(p.ns_strength, 0, 1) : 0
