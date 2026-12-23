@@ -5,44 +5,28 @@ description: Drive the real voz (its window, tray behaviour, sound settings, sho
 
 # Verify voz
 
-Run everything from the repo root through one script, `python .claude/skills/verify-voz/voz.py`.
+One script does it all, from the repo root: `python .claude/skills/verify-voz/voz.py`. Without arguments it lists its commands. `prove all` takes about a minute. Look at the pictures it kept, not only at its `FAIL` lines.
 
-```sh
-python .claude/skills/verify-voz/voz.py doctor             # is this PC ready? changes nothing
-python .claude/skills/verify-voz/voz.py prove settings     # build, drive the feature, check it, clean up
-python .claude/skills/verify-voz/voz.py prove all          # every feature, in about a minute
-```
+`prove` shows that the app works. `just check` runs the tests and decides whether a change is ready; it never starts voz.
 
-Pick the feature from [features/README.md](features/README.md). `prove` exits 0 only when every check held. Read its `FAIL` lines, and look at the pictures it kept.
+## Safety
 
-`prove` builds first, starts voz on a desktop that nobody sees with its own settings folder, clicks in its window, and reads the result from the window and from `voz.toml`. It ends only the voz it started.
+- Never start voz except through the script. On the user's desktop, or without `VOZ_CONFIG_DIR`, it changes their settings.
+- Keep push to talk bound in every `voz.toml` you write, as `SAFE_CONFIG` does. Without it the live microphone goes to VB-Cable, and into any call that listens.
+- Never drive a release build: it removes the user's Start with Windows entry. `odin run tools/build -- release` also replaces their `voz.exe`.
+- If the user's voz is running, ask them to quit it.
 
-`just check` runs the tests and decides whether a change is ready. It doesn't start voz, so it proves nothing about the window, the tray or the saved file.
+## What counts as proof
 
-For something no feature covers, add a check to the feature's `prove_` function in `voz.py`: `click`, `drag`, `key`, `shot` and `saves` are there for it. Spots to click are in `AT`; a click that misses fails the check after it.
+- For something no feature covers, add a check to its `prove_` function. When a feature changes on purpose, change its check in the same commit, and see it fail on the old behaviour.
+- A drag lasts one frame, because Windows sees that the real pointer is elsewhere. That is enough for a slider, not for an EQ point: use the arrow keys.
+- Nobody listens here. When a change could be heard, ask the user to. After a change to `dsp`, compare `odin run tools/build -- bench` before and after.
+- Not covered, so say so: a device being unplugged, picking devices, the tray menu, a shortcut pressed in another app, coming to the front, and Start with Windows.
 
-## Rules
+## Pictures
 
-- Only one voz runs at a time. If the user's is running, the script stops and says so: ask them to quit it, never stop it yourself.
-- Never start voz on the user's desktop.
-- Keep push to talk bound in the settings a drive uses, as `SAFE_CONFIG` does. Without it the live microphone goes to VB-Cable, and into any call that listens.
-- Never drive a release build: with test settings it removes the user's Start with Windows entry. `odin run tools/build -- release` also replaces the user's `voz.exe`.
+Only when a pull request needs a before and after for a visible change. Never commit them.
 
-## Evidence
-
-`build/verify/<time>/<feature>/` keeps the checks, the pictures, and the `voz.toml` the drive left. Nothing removes it.
-
-## Pictures for a pull request
-
-Pictures are never a test and never committed. Take them only when a pull request needs a before and after for a visible change; otherwise skip them.
-
-1. Before editing, or with the change stashed: `python .claude/skills/verify-voz/voz.py pictures before`
-2. With the change: `python .claude/skills/verify-voz/voz.py pictures after`. It lists what changed and writes each side by side into `build/shots/changed`.
-3. Look at every picture in `changed`, and tell the user which screens you looked at and what you saw.
-4. The agent that opens the pull request attaches the ones that show the change: `gh pr create ... --attach 'build/shots/changed/NAME.png#Before and after: settings page'`, or `gh pr comment NUMBER --attach ...` on an open one. If nothing visible changed, write `No visible change: <reason>` instead.
-
-Push or open a pull request only when the user asked for it.
-
-## Not covered
-
-What a call hears, a device being unplugged, the tray icon and its menu, a shortcut pressed in another app, coming to the front, and Start with Windows. They need a person at the PC. Say so when the change touches one.
+1. On the unchanged code: `pictures before`. With the change: `pictures after`, which writes what differs to `build/shots/changed`.
+2. Look at every picture there and tell the user what you saw.
+3. Attach the ones that show the change: `gh pr create ... --attach 'build/shots/changed/NAME.png#Before and after: settings page'`.
