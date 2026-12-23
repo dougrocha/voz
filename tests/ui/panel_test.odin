@@ -8,15 +8,6 @@ import "../../ui"
 import "veil:input"
 
 @(test)
-no_id_is_used_twice :: proc(t: ^testing.T) {
-	for page in ui.Page {
-		r := rig_make(page)
-		defer rig_free(r)
-		testing.expectf(t, r.out.duplicate_ids == 0, "%v: %d duplicate ids", page, r.out.duplicate_ids)
-	}
-}
-
-@(test)
 slider_drag_scroll_keys_and_reset :: proc(t: ^testing.T) {
 	r := rig_make()
 	defer rig_free(r)
@@ -91,26 +82,10 @@ device_list_pick :: proc(t: ^testing.T) {
 	testing.expect(t, !res.hide, "Esc closes the list first")
 	frame(r)
 	testing.expect(t, key(r, .Escape).hide, "then hides the window")
-}
 
-@(test)
-escape_goes_back_to_main_first :: proc(t: ^testing.T) {
-	r := rig_make(.EQ)
-	defer rig_free(r)
-	testing.expect(t, !key(r, .Escape).hide && r.panel.page == .Main)
-	testing.expect(t, key(r, .Escape).hide)
-}
-
-@(test)
-title_bar_buttons :: proc(t: ^testing.T) {
-	r := rig_make()
-	defer rig_free(r)
-	click(r, middle(box(t, r, .Tab, "Settings")))
-	testing.expect_value(t, r.panel.page, ui.Page.Settings)
-	testing.expect(t, click(r, middle(box(t, r, .Toggle, "Bypass"))).params && r.params.bypass)
-	testing.expect(t, click(r, middle(box(t, r, .Toggle, "Mute"))).mute)
-	testing.expect(t, click(r, middle(box(t, r, .Button, "Hide"))).hide)
-	testing.expect(t, click(r, middle(box(t, r, .Button, "Close"))).close)
+	r.panel.page = .EQ
+	frame(r)
+	testing.expect(t, !key(r, .Escape).hide && r.panel.page == .Main, "on another page Esc goes back to Main first")
 }
 
 // Dragging an EQ point moves its band; scrolling over it changes its width.

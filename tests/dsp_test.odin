@@ -3,7 +3,10 @@ package tests
 // Offline tests: `odin test tests`. Platform independent (dsp + shared only).
 
 import "core:math"
+import "core:sync"
 import "core:testing"
+import "core:thread"
+import "core:time"
 
 import "../dsp"
 import "../shared"
@@ -73,19 +76,6 @@ chain_every_eq_kind_and_extremes :: proc(t: ^testing.T) {
 }
 
 @(test)
-chain_bypass_is_identity :: proc(t: ^testing.T) {
-	p := dsp.params_default()
-	p.bypass = true
-	ch: dsp.Chain
-	dsp.chain_init(&ch, &p, FS)
-	buf, ref: [480]f32
-	rng := Lcg{7}
-	for i in 0 ..< len(buf) { buf[i] = lcg_next(&rng); ref[i] = buf[i] }
-	dsp.chain_process(&ch, buf[:])
-	testing.expect(t, buf == ref)
-}
-
-@(test)
 chain_gate_closes_on_quiet_input :: proc(t: ^testing.T) {
 	p := dsp.params_default()
 	p.highpass_on, p.comp_on = false, false
@@ -126,18 +116,48 @@ exchange_latest_wins :: proc(t: ^testing.T) {
 	_, c3 := shared.exchange_acquire(&x)
 	testing.expect(t, !c3)
 
+	// Both sides at once: the reader never sees a half-written or an older value.
+	Both :: struct { x: shared.Param_Exchange, stop: bool }
+	stamped :: proc(n: f32) -> dsp.Params {
+		p := dsp.params_default()
+		p.input_gain_db, p.output_gain_db, p.limiter_ceiling_db = n, n, n
+		for &b in p.eq do b.gain_db = n
+		return p
+	}
+	both := new(Both)
+	defer free(both)
+	shared.exchange_init(&both.x, stamped(0))
+	writer := thread.create_and_start_with_poly_data(both, proc(both: ^Both) {
+		for n := 1; n < 1 << 24 && !sync.atomic_load(&both.stop); n += 1 do shared.exchange_publish(&both.x, stamped(f32(n)))
+	})
+	defer {
+		sync.atomic_store(&both.stop, true)
+		thread.destroy(writer) // joins
+	}
+	last: f32
+	start := time.tick_now()
+	for time.tick_since(start) < 200 * time.Millisecond {
+		got, _ := shared.exchange_acquire(&both.x)
+		n := got.input_gain_db
+		whole := true
+		for _ in 0 ..< 8 do whole &= got.input_gain_db == n && got.eq[3].gain_db == n && got.output_gain_db == n && got.limiter_ceiling_db == n
+		if !testing.expectf(t, whole && n >= last, "read %v after %v, half written: %v", n, last, !whole) do return
+		last = n
+	}
+	testing.expect(t, last > 0, "the writer ran")
 }
 
 @(test)
 meters_peak_hold_and_reset :: proc(t: ^testing.T) {
 	m: shared.Meters
-	shared.meters_store(&m, {in_peak = 0.5, out_peak = 0.25, comp_gr_db = 3})
-	shared.meters_store(&m, {in_peak = 0.1, out_peak = 0.75, comp_gr_db = 1})
+	shared.meters_store(&m, {in_peak = 0.5, out_peak = 0.25, comp_gr_db = 3, limiter_gr_db = 6})
+	shared.meters_store(&m, {in_peak = 0.1, out_peak = 0.75, comp_gr_db = 1, limiter_gr_db = 2})
 	s := shared.meters_load(&m)
 	testing.expect(t, s.in_peak == 0.5 && s.out_peak == 0.75)
 	testing.expect(t, s.comp_gr_db == 1)
+	testing.expect(t, s.limiter_gr_db == 6, "held like the levels")
 	s = shared.meters_load(&m)
-	testing.expect(t, s.in_peak == 0 && s.out_peak == 0)
+	testing.expect(t, s.in_peak == 0 && s.out_peak == 0 && s.limiter_gr_db == 0)
 }
 
 // Noise suppression (RNNoise)

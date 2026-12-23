@@ -302,6 +302,7 @@ view_frame :: proc(w: ^View) {
 	}
 	build(w, &m, &res, w.window.events[:], now, true)
 	if w.out.rebuild do build(w, &m, &res, nil, now, false)
+	when ODIN_DEBUG do assert(w.out.duplicate_ids == 0, "two boxes share an id")
 
 	view_dress(w)
 	w.retry_at = view_present(w) ? 0 : now + RETRY_S

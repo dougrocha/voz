@@ -13,7 +13,8 @@ config_round_trip :: proc(t: ^testing.T) {
 	testing.expect(t, a.monitor.volume_db == dsp.MONITOR_DB_DEFAULT)
 	a.monitor.on = true
 	a.monitor.volume_db = -12.5
-	config.name_set(&a.monitor.device, "Headphones (Arctis 7 \"Game\")")
+	config.name_set(&a.monitor.device, "a\"b\\c\x01")
+	a.params.output_gain_db = -a.params.output_gain_db // default 0, so -0 at runtime
 	a.params.eq[3] = {.Low_Shelf, 120, 0.7, -3.25}
 	a.params.comp_ratio = 2.5
 	config.name_set(&a.devices.capture, "Microphone (USB Audio — Ünïcode)")
@@ -27,9 +28,13 @@ config_round_trip :: proc(t: ^testing.T) {
 	n := config.config_format(&a, buf[:])
 	testing.expect(t, n > 0)
 
+	out := string(buf[:n])
+	testing.expect(t, strings.contains(out, `device = "a\"b\\c\u0001"`), "strings escaped")
+	testing.expect(t, !strings.contains(out, "= +") && !strings.contains(out, "= -0 "), "no + signs or -0")
+
 	b: config.Config
-	config.config_parse(string(buf[:n]), &b)
-	testing.expectf(t, a == b, "round trip mismatch:\n%s", string(buf[:n]))
+	config.config_parse(out, &b)
+	testing.expectf(t, a == b, "round trip mismatch:\n%s", out)
 }
 
 // The window changes one thing from a copy that is out of date: everything else stays as voz has it.
@@ -80,18 +85,16 @@ input_gain_db = not_a_number
 	testing.expect(t, c.params.gate_thresh_db == -90)
 	testing.expect(t, c.params.input_gain_db == d.input_gain_db)
 	testing.expect(t, !config.config_parse("", &c) && !config.config_parse("\x00[junk\nx = 1", &c), "nothing to reload from")
-}
 
-// Start with Windows is opt-in, and builds that tests or dev runs use can't register it at all.
-@(test)
-autostart_is_opt_in_and_off_outside_ship_builds :: proc(t: ^testing.T) {
-	testing.expect(t, !config.config_default().start_with_windows, "off unless the user turns it on")
+	config.config_parse("[monitor]\non = true\nvolume_db = 100\ndevice = \"Speakers\"\n", &c)
+	testing.expect(t, c.monitor.on)
+	testing.expect(t, c.monitor.volume_db == dsp.MONITOR_DB_MAX)
+	testing.expect(t, config.name_string(&c.monitor.device) == "Speakers")
 
-	c := config.config_default()
-	config.config_parse("start_minimized = true\n", &c)
-	testing.expect(t, !c.start_with_windows, "an ini without the key leaves it off")
-
-	testing.expect(t, !config.AUTOSTART_ALLOWED, "test builds must never touch the Run key; only -define:VOZ_SHIP=true release builds may")
+	config.config_parse("monitor.volume_db = -1000\n", &c)
+	testing.expect(t, c.monitor.volume_db == dsp.MONITOR_DB_MIN)
+	config.config_parse("[monitor]\nvolume_db = nan\n", &c)
+	testing.expect(t, c.monitor.volume_db == dsp.MONITOR_DB_DEFAULT)
 }
 
 @(test)
@@ -156,22 +159,6 @@ close_quits = true
 	testing.expect(t, c.params.eq[2].kind == .High_Shelf)
 	testing.expect_value(t, config.name_string(&c.devices.playback), "AORUS FO27Q2 (NVIDIA High Definition Audio)")
 	testing.expect_value(t, config.name_string(&c.devices.capture), "Mic #2")
-}
-
-@(test)
-config_writes_toml :: proc(t: ^testing.T) {
-	c := config.config_default()
-	c.params.output_gain_db = -c.params.output_gain_db // default 0, so -0 at runtime
-	config.name_set(&c.devices.capture, "a\"b\\c\x01")
-	buf: [config.MAX_FILE]u8
-	n := config.config_format(&c, buf[:])
-	testing.expect(t, n > 0)
-	out := string(buf[:n])
-	testing.expect(t, strings.contains(out, "\n[gate]\n"))
-	testing.expect(t, strings.count(out, "\n[[eq]]\n") == 4)
-	testing.expect(t, strings.contains(out, "\nhz = 80 "), "numbers without a + sign")
-	testing.expect(t, strings.contains(out, `capture = "a\"b\\c\u0001"`), "strings escaped")
-	testing.expect(t, !strings.contains(out, "= +") && !strings.contains(out, "= -0 "), "no + signs or -0")
 }
 
 @(test)

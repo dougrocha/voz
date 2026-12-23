@@ -2,8 +2,6 @@ package tests
 
 import "core:testing"
 
-import "../config"
-import "../dsp"
 import "../shared"
 
 @(private = "file")
@@ -107,18 +105,4 @@ ring_open_drops_stale :: proc(t: ^testing.T) {
 	shared.ring_close(r)
 	shared.ring_open(r, 50)
 	testing.expect(t, r.write - r.read == 0, "audio from before the monitor restarted is never played")
-}
-
-@(test)
-config_monitor_sanitize :: proc(t: ^testing.T) {
-	c := config.config_default()
-	config.config_parse("[monitor]\non = true\nvolume_db = 100\ndevice = \"Speakers\"\n", &c)
-	testing.expect(t, c.monitor.on)
-	testing.expect(t, c.monitor.volume_db == dsp.MONITOR_DB_MAX)
-	testing.expect(t, config.name_string(&c.monitor.device) == "Speakers")
-
-	config.config_parse("monitor.volume_db = -1000\n", &c)
-	testing.expect(t, c.monitor.volume_db == dsp.MONITOR_DB_MIN)
-	config.config_parse("[monitor]\nvolume_db = nan\n", &c)
-	testing.expect(t, c.monitor.volume_db == dsp.MONITOR_DB_DEFAULT)
 }
