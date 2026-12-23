@@ -17,7 +17,7 @@ Pick the feature from [features/README.md](features/README.md). `prove` exits 0 
 
 `prove` builds first, starts voz on a desktop that nobody sees with its own settings folder, clicks in its window, and reads the result from the window and from `voz.toml`. It ends only the voz it started.
 
-`just check` runs the tests and decides whether a change is ready (AGENTS.md). It doesn't start voz, so it proves nothing about the window, the tray or the saved file.
+`just check` runs the tests and decides whether a change is ready. It doesn't start voz, so it proves nothing about the window, the tray or the saved file.
 
 For something no feature covers, add a check to the feature's `prove_` function in `voz.py`: `click`, `drag`, `key`, `shot` and `saves` are there for it. Spots to click are in `AT`; a click that misses fails the check after it.
 
