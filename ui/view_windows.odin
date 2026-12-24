@@ -102,11 +102,11 @@ view_show :: proc(w: ^View) {
 		w.shown = true
 		// A click that came as it was hiding isn't for now. It did lose focus and the pointer, and
 		// the theme may have changed.
-		platform.window_clear_events(w.window)
+		clear(&w.window.events)
 		append(&w.window.events, input.Focus_Event{}, input.Mouse_Leave{})
 		w.look, w.gamma_monitor = platform.look(&w.sys), nil
 		view_wake(w)
-		view_frame(w) // the first frame, so it doesn't come up blank
+		view_frame(w, w.window.events[:]) // the first frame, so it doesn't come up blank
 		platform.window_show(w.window, activate = true)
 	}
 	if win.IsIconic(hwnd) do win.ShowWindow(hwnd, win.SW_RESTORE)
@@ -170,7 +170,7 @@ view_make :: proc(w: ^View) -> bool {
 	loader := vk.vulkan_loader_win32() or_return
 	vk.instance_init(&w.gpu, {app_name = "voz", loader = loader, extensions = vk.WIN32_INSTANCE_EXTENSIONS[:]}) or_return
 	w.surface = vk.surface_create_win32(&w.gpu, w.window.hinstance, w.window.hwnd) or_return
-	vk.device_init(&w.gpu, {profile = .UI, prefer = .Low_Power, present_to = w.surface, max_images = 64}) or_return
+	vk.device_init(&w.gpu, {profile = .UI, prefer = .Low_Power, present_to = w.surface}) or_return
 	_, _ = txt.dwrite_system_init(&w.fonts, w.look.cleartype ? .Lcd : .Grayscale) or_return
 	vd.renderer_init(&w.renderer, {
 		ctx = &w.gpu, text = &w.fonts, target_format = TARGET_FORMAT, max_textures = 32, staging_bytes = 2 << 20,
@@ -228,7 +228,7 @@ view_frame_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wp: win.WPARAM,
 // When the next frame or meter reading is due, on platform.now's clock.
 @(private)
 view_due :: proc(w: ^View) -> f64 {
-	if w.minimized do return v.WAKE_NEVER
+	if !platform.window_can_draw(w.window) do return v.WAKE_NEVER
 	return min(view_frame_due(w), w.meter_at + METER_S)
 }
 
@@ -277,13 +277,18 @@ view_tick :: proc(w: ^View) {
 	if !w.minimized {
 		now := platform.now()
 		if now >= w.meter_at + METER_S do view_meters(w, now)
-		if now >= view_frame_due(w) do view_frame(w)
+		if now >= view_frame_due(w) {
+			damaged := w.window.damaged
+			if events, ok := platform.window_begin_frame(w.window); ok {
+				if damaged do w.hash = 0 // Windows lost what it showed: draw it even if it looks the same
+				view_frame(w, events)
+			}
+		}
 	}
-	platform.window_clear_events(w.window)
 }
 
 @(private)
-view_frame :: proc(w: ^View) {
+view_frame :: proc(w: ^View, events: []input.Event) {
 	now := platform.now()
 	w.theme = theme_make(w.look.dark, w.look.reduce_motion)
 	w.dirty = false
@@ -300,7 +305,7 @@ view_frame :: proc(w: ^View) {
 		panel_view(&w.c, &w.panel, m, res)
 		w.out = v.end(&w.c)
 	}
-	build(w, &m, &res, w.window.events[:], now, true)
+	build(w, &m, &res, events, now, true)
 	if w.out.rebuild do build(w, &m, &res, nil, now, false)
 	when ODIN_DEBUG do assert(w.out.duplicate_ids == 0, "two boxes share an id")
 
@@ -423,12 +428,11 @@ view_present :: proc(w: ^View) -> (shown: bool) {
 	clear := w.theme.colors.window
 	content := vd.list_hash(&w.list)
 	_, needed := vd.render_needed(&w.renderer, &w.list, width, height, clear, w.gamma, w.hash, content)
-	if !needed && !w.swapchain.require_recreate && !w.window.damaged do return false
+	if !needed && !w.swapchain.require_recreate do return false
 	for _ in 0 ..< 2 { // the first try may find the swapchain out of date
 		cmd := vk.frame_begin(&w.gpu, &w.swapchain, width, height) or_continue
 		w.hash = vd.render(&w.renderer, cmd, vk.frame_backbuffer(&w.swapchain), &w.list, clear, w.gamma, content).hash
-		vk.frame_end_direct(&w.gpu, &w.swapchain, cmd)
-		platform.window_presented(w.window)
+		platform.window_present(w.window, vk.frame_end_direct, &w.gpu, &w.swapchain, cmd) or_continue
 		return true
 	}
 	w.hash, w.dirty = 0, true

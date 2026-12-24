@@ -49,7 +49,8 @@ On the Settings page and in the tray menu, off by default, in release builds onl
 ## Build
 
 Needs Visual Studio Build Tools (Desktop development with C++: `cl.exe`, `link.exe`, `rc.exe`, Windows SDK) and
-[Odin](https://github.com/odin-lang/Odin/releases) on `PATH`, and [veil](https://github.com/dougrocha/veil) cloned to `../veil`.
+[Odin](https://github.com/odin-lang/Odin/releases) dev-2026-11 or newer on `PATH`, and
+[veil](https://github.com/dougrocha/veil) cloned to `../veil`.
 
 ```
 odin run tools/build -- run
