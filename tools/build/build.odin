@@ -4,6 +4,7 @@ import "core:crypto/hash"
 import "core:encoding/hex"
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:strings"
 
 // Builds voz with veil, the UI engine it draws with. Finds a veil checkout, takes the commit named
@@ -88,10 +89,10 @@ run :: proc(command: ..string) -> bool {
 	return wait_err == nil && state.exit_code == 0
 }
 
-repository :: proc() -> string {
+git_dir :: proc() -> string {
 	state, out, _, err := os.process_exec({command = {"git", "-C", ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir"}}, context.temp_allocator)
-	if err != nil || state.exit_code != 0 do return ROOT
-	return path(strings.trim_space(string(out)), "..")
+	if err != nil || state.exit_code != 0 do return path(ROOT, "build") // not a clone
+	return path(strings.trim_space(string(out)))
 }
 
 // VOZ_VEIL is used as it stands, for working on veil and voz together. Otherwise a copy of the
@@ -101,7 +102,7 @@ veil_find :: proc() -> (dir: string, ok: bool) {
 	dir = path(ROOT, "build/veil", VEIL_COMMIT[:12])
 	if os.is_dir(dir) do return dir, true
 
-	checkout := path(repository(), "../veil")
+	checkout := path(git_dir(), "../../veil")
 	if !os.is_dir(path(checkout, "src")) {
 		fmt.eprintfln("voz draws with veil, and there is no checkout at %s. Get it with:\n  git clone %s %s", checkout, VEIL_URL, checkout)
 		return
@@ -141,11 +142,63 @@ shared_gather :: proc(veil: string) -> bool {
 	return os.write_entire_file(path(to, "vma.odin"), static) == nil && os.write_entire_file(path(to, VMA_LIB), lib) == nil
 }
 
-// The noise suppression library, built once.
+// The noise suppression library, built once for every worktree: the repository keeps each build
+// under a hash of the files it was made from.
 rnnoise_build :: proc() -> bool {
-	if os.exists(path(ROOT, "vendor/rnnoise/rnnoise.lib")) do return true
+	lib := path(ROOT, "vendor/rnnoise/rnnoise.lib")
+	key, hashed := rnnoise_key()
+	if !hashed do return false
+	shelf := path(git_dir(), "rnnoise")
+	kept := path(shelf, fmt.tprintf("%s.lib", key))
+	if ours, err := os.read_entire_file(kept, context.temp_allocator); err == nil {
+		here, here_err := os.read_entire_file(lib, context.temp_allocator)
+		return here_err == nil && string(here) == string(ours) || os.write_entire_file(lib, ours) == nil
+	}
+
 	bat, _ := strings.replace_all(path(ROOT, "vendor/rnnoise/build_rnnoise.bat"), "/", "\\", context.temp_allocator)
-	return run("cmd", "/c", bat)
+	run("cmd", "/c", bat) or_return
+	built, err := os.read_entire_file(lib, context.temp_allocator)
+	if err != nil do return false
+	// A file edited during the build would leave this under the wrong hash, for every worktree.
+	if after, still := rnnoise_key(); !still || after != key {
+		fmt.eprintln("vendor/rnnoise changed while it was being built, run it again")
+		return false
+	}
+	// Renamed into place, so another worktree never sees half of it. Not keeping it only costs time.
+	os.make_directory_all(shelf)
+	partial := path(shelf, fmt.tprintf("%s.%d.partial", key, os.get_pid()))
+	if os.write_entire_file(partial, built) != nil || os.rename(partial, kept) != nil {
+		os.remove(partial)
+		fmt.eprintln("couldn't keep rnnoise.lib for other worktrees in", shelf)
+	}
+	return true
+}
+
+// Of the name and contents of every file the library is made from.
+rnnoise_key :: proc() -> (key: string, ok: bool) {
+	all := strings.builder_make(context.temp_allocator)
+	add :: proc(all: ^strings.Builder, dir: string) -> bool {
+		files, err := os.read_all_directory_by_path(path(ROOT, dir), context.temp_allocator)
+		if err != nil do return false
+		slice.sort_by(files, proc(a, b: os.File_Info) -> bool { return a.name < b.name })
+		for file in files {
+			name := path(dir, file.name)
+			if file.type == .Directory {
+				add(all, name) or_return
+			} else if strings.has_suffix(name, ".c") || strings.has_suffix(name, ".h") || strings.has_suffix(name, ".bat") {
+				data, read_err := os.read_entire_file(path(ROOT, name), context.temp_allocator)
+				if read_err != nil do return false
+				fmt.sbprintf(all, "%s %d\n", name, len(data))
+				strings.write_bytes(all, data)
+			}
+		}
+		return true
+	}
+	if !add(&all, "vendor/rnnoise") {
+		fmt.eprintln("couldn't read vendor/rnnoise")
+		return
+	}
+	return string(hex.encode(hash.hash_string(.SHA256, strings.to_string(all), context.temp_allocator), context.temp_allocator)), true
 }
 
 main :: proc() {
