@@ -1,9 +1,5 @@
 package build
 
-// TODO(windows): run `just check` on Windows. The fixes from 37a84a0 to 97fd0b6 were only tested in part on Linux.
-// Try an empty voz.toml (starts muted, window open) and a save while another program holds voz.toml.
-// Remove this once it says ready.
-
 import "core:crypto/hash"
 import "core:encoding/hex"
 import "core:fmt"
