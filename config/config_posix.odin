@@ -12,7 +12,7 @@ PATH_MAX :: 1024
 
 Path :: [PATH_MAX]u8
 
-// <config dir>/voz/voz.toml, where the config dir is the OS's own place for settings:
+// <config dir>/voz/config, where the config dir is the OS's own place for settings:
 //   Linux: $XDG_CONFIG_HOME, else ~/.config        macOS: ~/Library/Application Support
 // Creates the directory. Returns false if it can't be resolved or the path doesn't fit.
 // Call at startup: os.user_config_dir allocates (from the temp allocator here).
@@ -33,12 +33,12 @@ config_path :: proc(out: ^Path) -> bool {
 	if !ok do return false
 	out[n] = 0
 	posix.mkdir(cstring(&out[0]), {.IRUSR, .IWUSR, .IXUSR, .IRGRP, .IXGRP, .IROTH, .IXOTH}) // fails harmlessly if it exists
-	ok &= put(out, &n, "/voz.toml")
+	ok &= put(out, &n, "/config")
 	out[n] = 0
 	return ok
 }
 
-// Applies the file at path onto out, with no migration. ok is false if it is missing or
+// Applies the file at path onto out. ok is false if it is missing or
 // unreadable; found is false if nothing in it was a setting.
 config_read :: proc(path: ^Path, out: ^Config) -> (ok, found: bool) {
 	fd := posix.open(cstring(&path[0]), {})
@@ -57,7 +57,7 @@ config_missing :: proc(path: ^Path) -> bool {
 	return posix.stat(cstring(&path[0]), &st) != .OK && posix.errno() == .ENOENT
 }
 
-// Writes voz.toml.tmp then renames over voz.toml, so a crash never leaves a torn file.
+// Writes config.tmp then renames over config, so a crash never leaves a torn file.
 config_save :: proc(path: ^Path, c: ^Config) -> bool {
 	buf: [MAX_FILE]u8
 	n := config_format(c, buf[:])

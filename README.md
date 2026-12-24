@@ -19,13 +19,14 @@ Close to tray in Settings.
 
 ## Settings
 
-Settings are in `voz.toml`, plain [TOML](https://toml.io) with a short note on each value:
+Settings are in a file called `config`, with a short note on each value. It has no extension, but it is plain
+[TOML](https://toml.io):
 
 - Windows: `%APPDATA%\voz\`
 - Linux: `$XDG_CONFIG_HOME/voz/`, else `~/.config/voz/`
 - macOS: `~/Library/Application Support/voz/`
 
-Edits apply when you save, while voz runs. An older `voz.ini` in the same folder is read once and carried over.
+Edits apply when you save, while voz runs.
 
 ## Shortcuts and mute
 
@@ -33,7 +34,7 @@ On the Settings page, click a row and press keys to bind Bypass, Mute or Push to
 clears. Typing keys need Ctrl, Alt or Win; F-keys, media keys and Pause work alone. Nothing is bound by default.
 Bindings are saved under `[hotkeys]`, for example `toggle_bypass = "Ctrl+Shift+B"`.
 
-Mute is in the title bar and the tray menu, and starts off. If `voz.toml` is there at start but no setting can be
+Mute is in the title bar and the tray menu, and starts off. If `config` is there at start but no setting can be
 read from it, voz starts muted with its window open, since push to talk may have been bound. With Push to talk
 bound, the output stays muted except while the key is held. Mute wins over it.
 

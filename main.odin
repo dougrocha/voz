@@ -33,7 +33,7 @@ main :: proc() {
 	g_app.cfg = config.config_default()
 	load := config.Load.Missing
 	if config.config_path(&g_app.cfg_path) do load = config.config_load(&g_app.cfg_path, &g_app.cfg)
-	// A voz.toml that can't be used may have bound push to talk: defaults alone would open the mic.
+	// A config file that can't be used may have bound push to talk: defaults alone would open the mic.
 	g_app.muted = load == .Unusable
 
 	shared.exchange_init(&g_exchange, g_app.cfg.params)

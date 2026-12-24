@@ -1,6 +1,6 @@
 ---
 name: verify-voz
-description: Drive the real voz (its window, tray behaviour, sound settings, shortcuts and voz.toml) on a hidden desktop with throwaway settings, and keep proof. Use to show that a voz change works in the real app rather than only in tests, to reproduce a bug, or to take before and after pictures for a pull request. Windows only.
+description: Drive the real voz (its window, tray behaviour, sound settings, shortcuts and config file) on a hidden desktop with throwaway settings, and keep proof. Use to show that a voz change works in the real app rather than only in tests, to reproduce a bug, or to take before and after pictures for a pull request. Windows only.
 ---
 
 # Verify voz
@@ -12,7 +12,7 @@ One script does it all, from the repo root: `python .claude/skills/verify-voz/vo
 ## Safety
 
 - Never start voz except through the script. On the user's desktop, or without `VOZ_CONFIG_DIR`, it changes their settings.
-- Keep push to talk bound in every `voz.toml` you write, as `SAFE_CONFIG` does. Without it the live microphone goes to VB-Cable, and into any call that listens.
+- Keep push to talk bound in every `config` you write, as `SAFE_CONFIG` does. Without it the live microphone goes to VB-Cable, and into any call that listens.
 - Never drive a release build: it removes the user's Start with Windows entry. `odin run tools/build -- release` also replaces their `voz.exe`.
 - If the user's voz is running, ask them to quit it.
 

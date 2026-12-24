@@ -60,9 +60,9 @@ App :: struct {
 	using state: State, // what the window shows; repaint sends it
 
 	cfg_path:  config.Path,     // empty if %APPDATA% couldn't be resolved: never saves
-	cfg_disk:  config.Config,   // what voz.toml holds as far as voz knows: last read or written
+	cfg_disk:  config.Config,   // what the config file holds as far as voz knows: last read or written
 	watch_dir: config.Path,
-	watch_name: []u16,         // "voz.toml", into cfg_path
+	watch_name: []u16,         // "config", into cfg_path
 	watch_handle: win.HANDLE,
 	open_capture:   config.Name, // what the engine has open right now
 	open_playback:  config.Name,
@@ -259,7 +259,17 @@ edit_apply :: proc(app: ^App, e: ^Edit) {
 			app.save_pending = true
 			save_now(app)
 		}
-		win.ShellExecuteW(nil, win.L("open"), cstring16(&app.cfg_path[0]), nil, nil, win.SW_SHOWNORMAL)
+		// In Notepad: Windows has no default app for a file without an extension.
+		quoted: [config.PATH_MAX + 2]u16
+		quoted[0] = '"'
+		n := 1
+		for ch in app.cfg_path {
+			if ch == 0 do break
+			quoted[n] = ch
+			n += 1
+		}
+		quoted[n] = '"'
+		win.ShellExecuteW(nil, win.L("open"), win.L("notepad.exe"), cstring16(&quoted[0]), nil, win.SW_SHOWNORMAL)
 	}
 	// Last: closing can end voz.
 	if e.hide do show_window(app, false)
@@ -267,7 +277,7 @@ edit_apply :: proc(app: ^App, e: ^Edit) {
 }
 
 // Takes new settings and does all that follows from what changed, whether it came from the window,
-// the tray, a shortcut or voz.toml.
+// the tray, a shortcut or the config file.
 @(private)
 settings_set :: proc(app: ^App, now: config.Config) {
 	old := app.cfg
@@ -284,7 +294,7 @@ settings_set :: proc(app: ^App, now: config.Config) {
 	repaint(app)
 }
 
-// The same, for a change that voz.toml doesn't have yet.
+// The same, for a change that the config file doesn't have yet.
 @(private)
 settings_edit :: proc(app: ^App, now: config.Config) {
 	settings_set(app, now)

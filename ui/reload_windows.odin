@@ -4,7 +4,7 @@ import win "core:sys/windows"
 
 import "../config"
 
-// Picks up edits to voz.toml while voz runs. A thread blocks in ReadDirectoryChangesW on the
+// Picks up edits to the config file while voz runs. A thread blocks in ReadDirectoryChangesW on the
 // settings folder (no wakeups while nothing changes) and posts WM_APP_RELOAD; the window
 // debounces that and re-reads the file.
 
@@ -75,7 +75,7 @@ names_equal :: proc "contextless" (name, want: []u16) -> bool {
 	return i < len(want) && want[i] == 0
 }
 
-// Applies voz.toml if it differs from what voz last wrote or read. The file wins over a
+// Applies the config file if it differs from what voz last wrote or read. The file wins over a
 // change in the panel that hasn't been saved yet. Keys missing from the file get defaults.
 @(private)
 reload_now :: proc(app: ^App) {

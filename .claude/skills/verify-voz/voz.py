@@ -104,8 +104,8 @@ class Voz:
         self.ev, self.started, self.shots = ev, [], 0
         self.folder = ev.dir / "config"
         self.folder.mkdir()
-        self.toml = self.folder / "voz.toml"
-        self.toml.write_text(config, encoding="utf-8")
+        self.file = self.folder / "config"
+        self.file.write_text(config, encoding="utf-8")
         self.u, self.g, self.k = win()
 
     def __enter__(self):
@@ -229,18 +229,18 @@ class Voz:
 
     def saved(self):
         try:
-            return tomllib.loads(self.toml.read_text(encoding="utf-8"))
+            return tomllib.loads(self.file.read_text(encoding="utf-8"))
         except (OSError, tomllib.TOMLDecodeError):
             return {}
 
     def saves(self, what, test):
-        """Waits until voz.toml holds what the click should have written."""
+        """Waits until config holds what the click should have written."""
         def holds():
             try:
                 return test(self.saved())
             except (KeyError, IndexError):
                 return False
-        self.ev.check(bool(until(holds)), f"voz.toml: {what}")
+        self.ev.check(bool(until(holds)), f"config: {what}")
 
 
 def far(a, b):
@@ -326,12 +326,12 @@ def prove_config_file(ev):
     with Voz(ev) as v:
         off = v.colour(BYPASS_FILL)
         v.shot("before")
-        v.toml.write_text("bypass = true\noutput_gain_db = 6\n" + SAFE_CONFIG, encoding="utf-8")
-        ev.check(bool(until(lambda: far(off, v.colour(BYPASS_FILL)))), "an edit to voz.toml shows in the open window")
+        v.file.write_text("bypass = true\noutput_gain_db = 6\n" + SAFE_CONFIG, encoding="utf-8")
+        ev.check(bool(until(lambda: far(off, v.colour(BYPASS_FILL)))), "an edit to config shows in the open window")
         v.shot("edited")
-        v.toml.write_text("not settings\n", encoding="utf-8")
+        v.file.write_text("not settings\n", encoding="utf-8")
         time.sleep(1.5)
-        ev.check(far(off, v.colour(BYPASS_FILL)), "a garbled voz.toml changes nothing")
+        ev.check(far(off, v.colour(BYPASS_FILL)), "a garbled config changes nothing")
         v.click("noise switch")
         v.saves("the next change writes a whole file again, with the edit in it",
                 lambda t: t["bypass"] is True and t["output_gain_db"] == 6 and not t["noise"]["on"])

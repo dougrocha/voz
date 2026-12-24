@@ -7,10 +7,9 @@ import "core:unicode/utf8"
 
 import "../dsp"
 
-// voz.toml: the subset of TOML that voz writes. Root keys, [tables], [[eq]] array tables,
-// `# comments`, booleans, numbers (incl. 0x), "basic" and 'literal' strings, and dotted keys
+// The config file, called just `config`: the subset of TOML that voz writes.
+// Root keys, [tables], [[eq]] array tables, `# comments`, booleans, numbers (incl. 0x), "basic" and 'literal' strings, and dotted keys
 // at the root (`gate.on = true`). Unknown keys are ignored, missing keys keep their defaults.
-// Also reads the old flat voz.ini keys (`eq0_hz = +145`), so an existing voz.ini migrates.
 // Everything is table driven over byte offsets into Config, so adding a field is one line.
 // No heap: parsing reads a caller-provided buffer, formatting writes into one.
 
@@ -62,23 +61,14 @@ config_default :: proc "contextless" () -> Config {
 
 Load :: enum u8 {
 	Loaded,
-	Missing,  // neither voz.toml nor voz.ini: a first run
-	Unusable, // there is a voz.toml, but no setting can be read from it
+	Missing,  // there is no file: a first run
+	Unusable, // there is one, but no setting can be read from it
 }
 
-// Applies voz.toml onto out (which should hold defaults). If there is none yet, migrates voz.ini
-// from the same folder: reads it and writes voz.toml, leaving voz.ini as it was.
+// Applies the file at path onto out, which should hold defaults.
 config_load :: proc(path: ^Path, out: ^Config) -> Load {
 	if ok, found := config_read(path, out); ok && found do return .Loaded
-	if !config_missing(path) do return .Unusable
-	old := path^
-	l := 0
-	for old[l] != 0 do l += 1
-	if l < 5 do return .Missing
-	old[l - 4], old[l - 3], old[l - 2], old[l - 1] = 'i', 'n', 'i', 0 // ".toml" -> ".ini"
-	if ok, _ := config_read(&old, out); !ok do return .Missing
-	config_save(path, out)
-	return .Loaded
+	return config_missing(path) ? .Missing : .Unusable
 }
 
 // path + ".tmp", which config_save writes and then renames; ok is false if it doesn't fit.
@@ -129,7 +119,6 @@ SECS := [Sec]Sec_Info{
 	kind:   Kind,
 	offset: uintptr,
 	note:   string,
-	legacy: string, // voz.ini name; for Eq, the suffix after "eqN_"
 }
 
 @(private) P  :: offset_of(Config, params)
@@ -140,54 +129,54 @@ SECS := [Sec]Sec_Info{
 
 @(private, rodata)
 KEYS := [?]Setting{
-	{.Root, "bypass",         .Bool, P + offset_of(dsp.Params, bypass),         "true: pass the mic through untouched", "bypass"},
-	{.Root, "input_gain_db",  .F32,  P + offset_of(dsp.Params, input_gain_db),  "-24 .. 24", "input_gain_db"},
-	{.Root, "output_gain_db", .F32,  P + offset_of(dsp.Params, output_gain_db), "-24 .. 24", "output_gain_db"},
+	{.Root, "bypass",         .Bool, P + offset_of(dsp.Params, bypass),         "true: pass the mic through untouched"},
+	{.Root, "input_gain_db",  .F32,  P + offset_of(dsp.Params, input_gain_db),  "-24 .. 24"},
+	{.Root, "output_gain_db", .F32,  P + offset_of(dsp.Params, output_gain_db), "-24 .. 24"},
 
-	{.Highpass, "on", .Bool, P + offset_of(dsp.Params, highpass_on), "", "highpass_on"},
-	{.Highpass, "hz", .F32,  P + offset_of(dsp.Params, highpass_hz), "20 .. 400", "highpass_hz"},
+	{.Highpass, "on", .Bool, P + offset_of(dsp.Params, highpass_on), ""},
+	{.Highpass, "hz", .F32,  P + offset_of(dsp.Params, highpass_hz), "20 .. 400"},
 
-	{.Noise, "on",       .Bool, P + offset_of(dsp.Params, ns_on),       "", "ns_on"},
-	{.Noise, "strength", .F32,  P + offset_of(dsp.Params, ns_strength), "0 .. 1", "ns_strength"},
+	{.Noise, "on",       .Bool, P + offset_of(dsp.Params, ns_on),       ""},
+	{.Noise, "strength", .F32,  P + offset_of(dsp.Params, ns_strength), "0 .. 1"},
 
-	{.Gate, "on",              .Bool, P + offset_of(dsp.Params, gate_on),           "", "gate_on"},
-	{.Gate, "threshold_db",    .F32,  P + offset_of(dsp.Params, gate_thresh_db),    "-90 .. 0; opens above this level", "gate_thresh_db"},
-	{.Gate, "floor_db",        .F32,  P + offset_of(dsp.Params, gate_floor_db),     "-90 .. 0; level while closed", "gate_floor_db"},
-	{.Gate, "attack_ms",       .F32,  P + offset_of(dsp.Params, gate_attack_ms),    "0 .. 100", "gate_attack_ms"},
-	{.Gate, "hold_ms",         .F32,  P + offset_of(dsp.Params, gate_hold_ms),      "0 .. 1000", "gate_hold_ms"},
-	{.Gate, "release_ms",      .F32,  P + offset_of(dsp.Params, gate_release_ms),   "0 .. 2000", "gate_release_ms"},
-	{.Gate, "voice",           .Bool, P + offset_of(dsp.Params, gate_voice),        "open on detected speech, not level", "gate_voice"},
-	{.Gate, "voice_threshold", .F32,  P + offset_of(dsp.Params, gate_voice_thresh), "0.05 .. 0.95", "gate_voice_thresh"},
+	{.Gate, "on",              .Bool, P + offset_of(dsp.Params, gate_on),           ""},
+	{.Gate, "threshold_db",    .F32,  P + offset_of(dsp.Params, gate_thresh_db),    "-90 .. 0; opens above this level"},
+	{.Gate, "floor_db",        .F32,  P + offset_of(dsp.Params, gate_floor_db),     "-90 .. 0; level while closed"},
+	{.Gate, "attack_ms",       .F32,  P + offset_of(dsp.Params, gate_attack_ms),    "0 .. 100"},
+	{.Gate, "hold_ms",         .F32,  P + offset_of(dsp.Params, gate_hold_ms),      "0 .. 1000"},
+	{.Gate, "release_ms",      .F32,  P + offset_of(dsp.Params, gate_release_ms),   "0 .. 2000"},
+	{.Gate, "voice",           .Bool, P + offset_of(dsp.Params, gate_voice),        "open on detected speech, not level"},
+	{.Gate, "voice_threshold", .F32,  P + offset_of(dsp.Params, gate_voice_thresh), "0.05 .. 0.95"},
 
-	{.Eq, "kind",    .EQ_Kind, EB + offset_of(dsp.EQ_Band, kind),    "", "kind"},
-	{.Eq, "hz",      .F32,     EB + offset_of(dsp.EQ_Band, freq_hz), "20 .. 21600", "hz"},
-	{.Eq, "q",       .F32,     EB + offset_of(dsp.EQ_Band, q),       "0.1 .. 10; higher is narrower; shelf slope up to 1", "q"},
-	{.Eq, "gain_db", .F32,     EB + offset_of(dsp.EQ_Band, gain_db), "-24 .. 24", "db"},
+	{.Eq, "kind",    .EQ_Kind, EB + offset_of(dsp.EQ_Band, kind),    ""},
+	{.Eq, "hz",      .F32,     EB + offset_of(dsp.EQ_Band, freq_hz), "20 .. 21600"},
+	{.Eq, "q",       .F32,     EB + offset_of(dsp.EQ_Band, q),       "0.1 .. 10; higher is narrower; shelf slope up to 1"},
+	{.Eq, "gain_db", .F32,     EB + offset_of(dsp.EQ_Band, gain_db), "-24 .. 24"},
 
-	{.Compressor, "on",           .Bool, P + offset_of(dsp.Params, comp_on),         "", "comp_on"},
-	{.Compressor, "threshold_db", .F32,  P + offset_of(dsp.Params, comp_thresh_db),  "-60 .. 0", "comp_thresh_db"},
-	{.Compressor, "ratio",        .F32,  P + offset_of(dsp.Params, comp_ratio),      "1 .. 20", "comp_ratio"},
-	{.Compressor, "attack_ms",    .F32,  P + offset_of(dsp.Params, comp_attack_ms),  "0 .. 200", "comp_attack_ms"},
-	{.Compressor, "release_ms",   .F32,  P + offset_of(dsp.Params, comp_release_ms), "0 .. 2000", "comp_release_ms"},
-	{.Compressor, "makeup_db",    .F32,  P + offset_of(dsp.Params, comp_makeup_db),  "0 .. 24", "comp_makeup_db"},
+	{.Compressor, "on",           .Bool, P + offset_of(dsp.Params, comp_on),         ""},
+	{.Compressor, "threshold_db", .F32,  P + offset_of(dsp.Params, comp_thresh_db),  "-60 .. 0"},
+	{.Compressor, "ratio",        .F32,  P + offset_of(dsp.Params, comp_ratio),      "1 .. 20"},
+	{.Compressor, "attack_ms",    .F32,  P + offset_of(dsp.Params, comp_attack_ms),  "0 .. 200"},
+	{.Compressor, "release_ms",   .F32,  P + offset_of(dsp.Params, comp_release_ms), "0 .. 2000"},
+	{.Compressor, "makeup_db",    .F32,  P + offset_of(dsp.Params, comp_makeup_db),  "0 .. 24"},
 
-	{.Limiter, "on",         .Bool, P + offset_of(dsp.Params, limiter_on),         "", ""},
-	{.Limiter, "ceiling_db", .F32,  P + offset_of(dsp.Params, limiter_ceiling_db), "-12 .. 0", ""},
+	{.Limiter, "on",         .Bool, P + offset_of(dsp.Params, limiter_on),         ""},
+	{.Limiter, "ceiling_db", .F32,  P + offset_of(dsp.Params, limiter_ceiling_db), "-12 .. 0"},
 
-	{.Devices, "capture",  .Name, DV + offset_of(Device_Choice, capture),  "", "capture_device"},
-	{.Devices, "playback", .Name, DV + offset_of(Device_Choice, playback), "", "playback_device"},
+	{.Devices, "capture",  .Name, DV + offset_of(Device_Choice, capture),  ""},
+	{.Devices, "playback", .Name, DV + offset_of(Device_Choice, playback), ""},
 
-	{.Monitor, "on",        .Bool, MO + offset_of(Monitor_Choice, on),        "speakers can feed back into the mic", ""},
-	{.Monitor, "device",    .Name, MO + offset_of(Monitor_Choice, device),    "", ""},
-	{.Monitor, "volume_db", .F32,  MO + offset_of(Monitor_Choice, volume_db), "-40 .. 6", ""},
+	{.Monitor, "on",        .Bool, MO + offset_of(Monitor_Choice, on),        "speakers can feed back into the mic"},
+	{.Monitor, "device",    .Name, MO + offset_of(Monitor_Choice, device),    ""},
+	{.Monitor, "volume_db", .F32,  MO + offset_of(Monitor_Choice, volume_db), "-40 .. 6"},
 
-	{.Hotkeys, "toggle_bypass", .Hotkey, HK + uintptr(Hotkey_Action.Toggle_Bypass) * size_of(Hotkey), "bypass on / off", ""},
-	{.Hotkeys, "toggle_mute",   .Hotkey, HK + uintptr(Hotkey_Action.Toggle_Mute) * size_of(Hotkey),   "mute on / off", ""},
-	{.Hotkeys, "push_to_talk",  .Hotkey, HK + uintptr(Hotkey_Action.Push_To_Talk) * size_of(Hotkey),  "when set: muted except while held", ""},
+	{.Hotkeys, "toggle_bypass", .Hotkey, HK + uintptr(Hotkey_Action.Toggle_Bypass) * size_of(Hotkey), "bypass on / off"},
+	{.Hotkeys, "toggle_mute",   .Hotkey, HK + uintptr(Hotkey_Action.Toggle_Mute) * size_of(Hotkey),   "mute on / off"},
+	{.Hotkeys, "push_to_talk",  .Hotkey, HK + uintptr(Hotkey_Action.Push_To_Talk) * size_of(Hotkey),  "when set: muted except while held"},
 
-	{.App, "start_minimized",    .Bool, offset_of(Config, start_minimized),    "start hidden in the tray", "start_minimized"},
-	{.App, "close_quits",        .Bool, offset_of(Config, close_quits),        "false: closing keeps voz in the tray", "close_quits"},
-	{.App, "start_with_windows", .Bool, offset_of(Config, start_with_windows), "opt-in; release builds only", "start_with_windows"},
+	{.App, "start_minimized",    .Bool, offset_of(Config, start_minimized),    "start hidden in the tray"},
+	{.App, "close_quits",        .Bool, offset_of(Config, close_quits),        "false: closing keeps voz in the tray"},
+	{.App, "start_with_windows", .Bool, offset_of(Config, start_with_windows), "opt-in; release builds only"},
 }
 
 @(private, rodata)
@@ -254,13 +243,8 @@ config_parse :: proc(text: string, c: ^Config) -> (found: bool) {
 		if !key_known do continue
 
 		if key, ok := key_find(key_sec, k); ok {
-			apply(c, key, idx if key_sec == sec else 0, v, false)
+			apply(c, key, idx if key_sec == sec else 0, v)
 			found = true
-		} else if key_sec == .Root {
-			if lkey, i, lok := legacy_find(k); lok {
-				apply(c, lkey, i, v, true)
-				found = true
-			}
 		}
 	}
 	config_sanitize(c)
@@ -279,32 +263,16 @@ key_find :: proc(sec: Sec, name: string) -> (^Setting, bool) {
 	return nil, false
 }
 
-// voz.ini names: flat, with the eq bands as eq0_hz .. eq3_db.
 @(private)
-legacy_find :: proc(name: string) -> (key: ^Setting, idx: int, ok: bool) {
-	if len(name) > 4 && name[:2] == "eq" && name[3] == '_' && name[2] >= '0' && name[2] <= '9' {
-		idx = int(name[2] - '0')
-		for &k in KEYS do if k.sec == .Eq && k.legacy == name[4:] do return &k, idx, true
-		return
-	}
-	for &k in KEYS do if k.sec != .Eq && k.legacy == name do return &k, 0, true
-	return
-}
-
-@(private)
-apply :: proc(c: ^Config, key: ^Setting, idx: int, raw: string, legacy: bool) {
+apply :: proc(c: ^Config, key: ^Setting, idx: int, raw: string) {
 	info := SECS[key.sec]
 	if idx < 0 || idx >= info.count do return
 	ptr := rawptr(uintptr(c) + key.offset + uintptr(idx) * info.stride)
 
 	str_buf: [NAME_MAX]u8
 	v, quoted := unquote(raw, str_buf[:])
-	if !quoted {
-		if legacy && key.kind == .Name {
-			v = raw // voz.ini device names were bare, and may contain '#'
-		} else if hash := strings.index_byte(v, '#'); hash >= 0 {
-			v = strings.trim_space(v[:hash])
-		}
+	if hash := strings.index_byte(v, '#'); !quoted && hash >= 0 {
+		v = strings.trim_space(v[:hash])
 	}
 
 	switch key.kind {
@@ -322,7 +290,7 @@ apply :: proc(c: ^Config, key: ^Setting, idx: int, raw: string, legacy: bool) {
 	case .EQ_Kind:
 		for name, kind in EQ_KIND_NAMES do if name == v do (^dsp.EQ_Kind)(ptr)^ = kind
 	case .Name:
-		if quoted || legacy do name_set((^Name)(ptr), v)
+		if quoted do name_set((^Name)(ptr), v)
 	}
 }
 

@@ -93,12 +93,14 @@ config_ignores_junk_and_sanitizes :: proc(t: ^testing.T) {
 ; also comment
 unknown_key = 5
 no equals sign
-highpass_hz = nan
-comp_ratio=0
-  eq0_kind   =  high_shelf
-eq1_kind = bogus
-gate_thresh_db = -1e30
+highpass.hz = nan
+compressor.ratio=0
+gate.threshold_db = -1e30
 input_gain_db = not_a_number
+[[eq]]
+  kind   =  high_shelf
+[[eq]]
+kind = bogus
 `
 	config.config_parse(text, &c)
 	d := dsp.params_default()
@@ -159,32 +161,6 @@ close_quits = false
 	testing.expect(t, !c.close_quits)
 }
 
-// An existing voz.ini (flat keys, + signs, bare device names) loads the same as before.
-@(test)
-config_migrates_voz_ini :: proc(t: ^testing.T) {
-	c := config.config_default()
-	text := `# voz settings
-bypass = false
-input_gain_db = -1.5
-highpass_hz = +80
-gate_release_ms = +130
-eq1_kind = peaking
-eq1_hz = +515
-eq1_db = +9
-eq2_kind = high_shelf
-playback_device = AORUS FO27Q2 (NVIDIA High Definition Audio)
-capture_device = Mic #2
-close_quits = true
-`
-	config.config_parse(text, &c)
-	testing.expect(t, c.params.input_gain_db == -1.5)
-	testing.expect(t, c.params.gate_release_ms == 130)
-	testing.expect(t, c.params.eq[1].freq_hz == 515 && c.params.eq[1].gain_db == 9)
-	testing.expect(t, c.params.eq[2].kind == .High_Shelf)
-	testing.expect_value(t, config.name_string(&c.devices.playback), "AORUS FO27Q2 (NVIDIA High Definition Audio)")
-	testing.expect_value(t, config.name_string(&c.devices.capture), "Mic #2")
-}
-
 @(test)
 hotkeys_as_text :: proc(t: ^testing.T) {
 	hk, ok := config.hotkey_parse(" ctrl + Shift+b ")
@@ -230,33 +206,27 @@ config_load_and_save_on_disk :: proc(t: ^testing.T) {
 	dir, err := os.make_directory_temp("", "voz-test-*", context.temp_allocator)
 	if !testing.expect(t, err == nil) do return
 	defer os.remove_all(dir)
-	toml, toml_file := path_in(dir, "voz.toml")
-	_, ini_file := path_in(dir, "voz.ini")
+	path, file := path_in(dir, "config")
 	load :: proc(path: ^config.Path) -> (config.Load, config.Config) {
 		c := config.config_default()
 		return config.config_load(path, &c), c
 	}
 
-	got, c := load(&toml)
+	got, c := load(&path)
 	testing.expect_value(t, got, config.Load.Missing)
-	testing.expect(t, !os.exists(toml_file), "a first run writes nothing")
-
-	testing.expect(t, os.write_entire_file(ini_file, "highpass_hz = +123\n") == nil)
-	got, c = load(&toml)
-	testing.expect_value(t, got, config.Load.Loaded)
-	testing.expect(t, c.params.highpass_hz == 123 && os.exists(toml_file), "voz.ini carried over")
+	testing.expect(t, !os.exists(file), "a first run writes nothing")
 
 	c.hotkeys[.Push_To_Talk] = {{}, .F13}
-	testing.expect(t, config.config_save(&toml, &c))
-	got2, back := load(&toml)
+	testing.expect(t, config.config_save(&path, &c))
+	got2, back := load(&path)
 	testing.expect(t, got2 == .Loaded && back == c, "what was saved")
 
-	// There, but with nothing to read: voz.ini beside it isn't used instead, and it is left alone.
+	// There, but with nothing to read: it is left alone.
 	for text in ([]string{"", "\x00\x00\x00\x00", "# only a note\n"}) {
-		testing.expect(t, os.write_entire_file(toml_file, text) == nil)
-		got, c = load(&toml)
+		testing.expect(t, os.write_entire_file(file, text) == nil)
+		got, c = load(&path)
 		testing.expectf(t, got == .Unusable && c == config.config_default(), "%q: %v", text, got)
-		left, _ := os.read_entire_file(toml_file, context.temp_allocator)
+		left, _ := os.read_entire_file(file, context.temp_allocator)
 		testing.expectf(t, string(left) == text, "%q was rewritten", text)
 	}
 
@@ -264,15 +234,15 @@ config_load_and_save_on_disk :: proc(t: ^testing.T) {
 	Long :: struct { size: int, want: config.Load }
 	for l in ([]Long{{10_000, .Loaded}, {config.MAX_FILE, .Unusable}}) {
 		long := strings.concatenate({"bypass = true\n#", strings.repeat("-", l.size, context.temp_allocator), "\nhighpass.hz = 200\n"}, context.temp_allocator)
-		testing.expect(t, os.write_entire_file(toml_file, long) == nil)
-		got, c = load(&toml)
+		testing.expect(t, os.write_entire_file(file, long) == nil)
+		got, c = load(&path)
 		testing.expect_value(t, got, l.want)
 		testing.expect(t, got == .Loaded ? c.params.highpass_hz == 200 : !c.params.bypass)
 	}
 
 	// Can't be read or written at all.
-	testing.expect(t, os.remove(toml_file) == nil && os.make_directory(toml_file) == nil)
-	got, c = load(&toml)
+	testing.expect(t, os.remove(file) == nil && os.make_directory(file) == nil)
+	got, c = load(&path)
 	testing.expect_value(t, got, config.Load.Unusable)
-	testing.expect(t, !config.config_save(&toml, &c), "a failed save says so")
+	testing.expect(t, !config.config_save(&path, &c), "a failed save says so")
 }

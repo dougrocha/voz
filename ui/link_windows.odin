@@ -44,7 +44,7 @@ State :: struct {
 	monitor_text: Line, // why the monitor isn't playing
 	monitor_kind: Status_Kind,
 	hotkey_taken: [config.Hotkey_Action]bool,
-	muted:        bool, // the Mute switch. Not saved; on at start only when voz.toml can't be used.
+	muted:        bool, // the Mute switch. Not saved; on at start only when the config file can't be used.
 	ptt_on:       bool, // push-to-talk is bound and registered
 	ptt_held:     bool, // its key is down
 	visible:      bool, // wanted on screen
@@ -57,7 +57,7 @@ Line :: struct { len: u8, buf: [160]u8 }
 @(private) line_text :: proc(l: ^Line) -> string { return string(l.buf[:l.len]) }
 
 // What the user did in the window this frame. Settings go as before and after, so a change made in
-// the first process meanwhile (a shortcut, the tray menu, voz.toml) isn't undone by an old copy.
+// the first process meanwhile (a shortcut, the tray menu, the config file) isn't undone by an old copy.
 @(private)
 Edit :: struct {
 	was, now:             config.Config,

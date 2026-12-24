@@ -10,7 +10,7 @@ Path :: [PATH_MAX]u16
 
 @(private) KF_FLAG_DEFAULT :: 0
 
-// %APPDATA%\voz\voz.toml, or voz.toml in VOZ_CONFIG_DIR when that is set, to try things without
+// %APPDATA%\voz\config, or config in VOZ_CONFIG_DIR when that is set, to try things without
 // touching your own settings. Creates the directory. Returns false if the path doesn't fit.
 config_path :: proc(out: ^Path) -> bool {
 	n := int(win.GetEnvironmentVariableW("VOZ_CONFIG_DIR", win.LPWSTR(&out[0]), PATH_MAX))
@@ -33,12 +33,12 @@ config_path :: proc(out: ^Path) -> bool {
 	}
 	out[n] = 0
 	win.CreateDirectoryW(win.wstring(&out[0]), nil) // fails harmlessly if it exists
-	ok := put(out, &n, win.L("\\voz.toml")[:9])
+	ok := put(out, &n, win.L("\\config")[:7])
 	out[n] = 0
 	return ok
 }
 
-// Applies the file at path onto out, with no migration. ok is false if it is missing or
+// Applies the file at path onto out. ok is false if it is missing or
 // unreadable; found is false if nothing in it was a setting.
 config_read :: proc(path: ^Path, out: ^Config) -> (ok, found: bool) {
 	h := win.CreateFileW(win.wstring(&path[0]), win.GENERIC_READ, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE | win.FILE_SHARE_DELETE, nil,
@@ -59,7 +59,7 @@ config_missing :: proc(path: ^Path) -> bool {
 	return err == win.ERROR_FILE_NOT_FOUND || err == win.ERROR_PATH_NOT_FOUND
 }
 
-// Writes voz.toml.tmp then renames over voz.toml, so a crash never leaves a torn file.
+// Writes config.tmp then renames over config, so a crash never leaves a torn file.
 config_save :: proc(path: ^Path, c: ^Config) -> bool {
 	buf: [MAX_FILE]u8
 	n := config_format(c, buf[:])

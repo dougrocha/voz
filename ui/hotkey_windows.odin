@@ -31,12 +31,12 @@ hotkeys_register :: proc(app: ^App) {
 		if win.RegisterHotKey(app.hwnd, i32(action) + 1, mods, vk) do continue
 
 		app.hotkey_taken[action] = true
-		twice := false // voz.toml can give two actions the same keys; the panel can't
+		twice := false // the config file can give two actions the same keys; the panel can't
 		for other, a in app.cfg.hotkeys do if a < action && other == hk do twice = true
 		buf: [64]u8
 		n := copy(app.notice.buf[:], "Shortcut ")
 		n += copy(app.notice.buf[n:], hotkey_text(hk, buf[:]))
-		n += copy(app.notice.buf[n:], twice ? " is set twice in voz.toml." : " is taken by another app; pick another in Settings.")
+		n += copy(app.notice.buf[n:], twice ? " is set twice in the config file." : " is taken by another app; pick another in Settings.")
 		app.notice.len = u8(n)
 	}
 }
