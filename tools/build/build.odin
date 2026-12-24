@@ -40,6 +40,43 @@ path :: proc(parts: ..string) -> string {
 	return slashed
 }
 
+// Runs every command at once, then prints what each said. The ones that failed come last, where
+// check.sh's short tail of the log shows them.
+run_together :: proc(commands: [][]string) -> bool {
+	Job :: struct { process: os.Process, log: string, err: os.Error, passed: bool }
+	jobs := make([]Job, len(commands), context.temp_allocator)
+	os.make_directory_all(path(ROOT, "build/logs"))
+	for command, i in commands {
+		job := &jobs[i]
+		job.log = path(ROOT, fmt.tprintf("build/logs/%d.log", i))
+		log: ^os.File
+		log, job.err = os.open(job.log, {.Write, .Create, .Trunc, .Inheritable}) // or the command says nothing
+		if job.err != nil do continue
+		job.process, job.err = os.process_start({working_dir = path(ROOT), command = command, stdout = log, stderr = log})
+		os.close(log)
+	}
+	all := true
+	for &job in jobs {
+		if job.err == nil {
+			state: os.Process_State
+			state, job.err = os.process_wait(job.process)
+			job.passed = job.err == nil && state.exit_code == 0
+		}
+		all &= job.passed
+	}
+	for passed in ([]bool{true, false}) do for job, i in jobs do if job.passed == passed {
+		fmt.println(">", strings.join(commands[i], " ", context.temp_allocator))
+		if job.err != nil {
+			fmt.println("couldn't run it:", job.err)
+			continue
+		}
+		said, err := os.read_entire_file(job.log, context.temp_allocator)
+		fmt.print(string(said))
+		if err != nil do fmt.println("couldn't read what it said:", err)
+		if !passed do fmt.println("failed")
+	}
+	return all
+}
 run :: proc(command: ..string) -> bool {
 	fmt.println(">", strings.join(command, " ", context.temp_allocator))
 	p, err := os.process_start({working_dir = path(ROOT), command = command, stdin = os.stdin, stdout = os.stdout, stderr = os.stderr})
@@ -125,12 +162,16 @@ main :: proc() {
 		fmt.tprintf("-collection:shared=%s", path(ROOT, "build/shared")),
 		"-custom-attribute:shader_shared", "-ignore-unused-defineables",
 	}
-	odin :: proc(verb, pkg, out: string, flags: []string, more: ..string) -> bool {
+	odin_command :: proc(verb, pkg, out: string, flags: []string, more: ..string) -> []string {
 		command := make([dynamic]string, context.temp_allocator)
-		append(&command, "odin", verb, pkg, fmt.tprintf("-out:%s", path(ROOT, out)))
+		append(&command, "odin", verb, pkg)
+		if out != "" do append(&command, fmt.tprintf("-out:%s", path(ROOT, out)))
 		append(&command, ..flags)
 		append(&command, ..more)
-		return run(..command[:])
+		return command[:]
+	}
+	odin :: proc(verb, pkg, out: string, flags: []string, more: ..string) -> bool {
+		return run(..odin_command(verb, pkg, out, flags, ..more))
 	}
 	start :: proc(exe: string, args: []string) -> bool {
 		command := make([dynamic]string, context.temp_allocator)
@@ -150,21 +191,22 @@ main :: proc() {
 	case "release":
 		ok = odin("build", ".", "voz.exe", flags, "-o:speed", "-subsystem:windows", RES, NO_LAYERS, "-define:VOZ_SHIP=true")
 	case "test":
-		ok = odin("test", "tests", "build/tests.exe", flags)
-		ok &= odin("test", "tests/ui", "build/tests-ui.exe", flags)
+		TESTS := [][2]string{{"tests", "build/tests.exe"}, {"tests/ui", "build/tests-ui.exe"}}
+		commands := make([dynamic][]string, context.temp_allocator)
+		for test in TESTS do append(&commands, odin_command("build", test[0], test[1], flags, "-build-mode:test"))
 		// No test imports main.odin, and only a ship build has the release-only code.
-		check :: proc(pkg: string, flags: []string, more: ..string) -> bool {
-			command := make([dynamic]string, context.temp_allocator)
-			append(&command, "odin", "check", path(ROOT, pkg))
-			append(&command, ..flags)
-			append(&command, ..more)
-			return run(..command[:])
-		}
-		ok &= check(".", flags, "-debug")
-		ok &= check(".", flags, NO_LAYERS, "-define:VOZ_SHIP=true")
+		append(&commands, odin_command("check", path(ROOT, "."), "", flags, "-debug"))
+		append(&commands, odin_command("check", path(ROOT, "."), "", flags, NO_LAYERS, "-define:VOZ_SHIP=true"))
 		tools, err := os.read_all_directory_by_path(path(ROOT, "tools"), context.temp_allocator)
-		ok &= err == nil
-		for tool in tools do if tool.type == .Directory do ok &= check(path("tools", tool.name), flags)
+		for tool in tools do if tool.type == .Directory do append(&commands, odin_command("check", path(ROOT, "tools", tool.name), "", flags))
+		if err != nil {
+			fmt.eprintln("couldn't list tools:", err)
+			break
+		}
+		if !run_together(commands[:]) do break
+		// One at a time, once the compilers are done: some tests measure time.
+		ok = true
+		for test in TESTS do ok &= start(test[1], nil)
 	case "snapshot":
 		if len(rest) == 0 do break
 		ok = odin("build", "tools/snapshot", "build/snapshot.exe", flags) && start("build/snapshot.exe", rest)
