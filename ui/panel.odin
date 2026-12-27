@@ -202,17 +202,18 @@ tab :: proc(c: ^v.Context, id: v.Id, name: string, selected: bool) -> bool {
 	b := v.stack_box(c, id, .Row, {flags = {.Clickable, .Focusable}, height = v.dip(HEADER), pad = v.pad_xy(10, 0), align = .Center})
 	b.ring = .Inside
 	s := v.signal(c, b)
-	v.within(c, b)
-	t := v.frame_new(c, f32)
-	t^ = v.anim(c, id, selected ? 1 : 0)
-	text(c, name, c.theme.text[.Body], v.color_mix(pal(c).sub, pal(c).text, max(t^, s.hot_t)))
-	b.draw_data = t
-	b.draw = proc(c: ^v.Context, b: ^v.Box, l: ^vd.List) {
-		k := c.scale
-		line := vd.rect_snap({b.rect.x + 10 * k, b.rect.y + (HEADER - 9) * k, b.rect.w - 20 * k, 2 * k})
-		vd.rect(l, line, v.color_alpha(pal(c).accent, (^f32)(b.draw_data)^), k)
+	if v.within(c, b) {
+		t := v.frame_new(c, f32)
+		t^ = v.anim(c, id, selected ? 1 : 0)
+		text(c, name, c.theme.text[.Body], v.color_mix(pal(c).sub, pal(c).text, max(t^, s.hot_t)))
+		b.draw_data = t
+		b.draw = proc(c: ^v.Context, b: ^v.Box, l: ^vd.List) {
+			k := c.scale
+			line := vd.rect_snap({b.rect.x + 10 * k, b.rect.y + (HEADER - 9) * k, b.rect.w - 20 * k, 2 * k})
+			vd.rect(l, line, v.color_alpha(pal(c).accent, (^f32)(b.draw_data)^), k)
+		}
+		v.box_describe(b, .Tab, name, "", selected ? {.Selected} : {})
 	}
-	v.box_describe(b, .Tab, name, "", selected ? {.Selected} : {})
 	return s.clicked
 }
 
@@ -230,9 +231,10 @@ state_button :: proc(c: ^v.Context, id: v.Id, name: string, on: bool, fill, ink:
 		stroke = v.color_mix(v.color_mix(p.bg, p.text, 0.18), fill, t),
 		stroke_width = 1, radii = 5,
 	}
-	v.within(c, b)
-	text(c, name, c.theme.text[.Body], on ? ink : p.text)
-	v.box_describe(b, .Toggle, name, "", on ? {.Checked} : {})
+	if v.within(c, b) {
+		text(c, name, c.theme.text[.Body], on ? ink : p.text)
+		v.box_describe(b, .Toggle, name, "", on ? {.Checked} : {})
+	}
 	return s.clicked
 }
 
@@ -245,10 +247,11 @@ caption_button :: proc(c: ^v.Context, id: v.Id, glyph, name: string, region: v.R
 	hot, down, ink := colors.hover, colors.down, pal(c).text
 	if region == .Close do hot, down, ink = colors.close_hover, colors.close_down, colors.on_close
 	b.paint = {fill = v.color_mix(v.color_alpha(hot, f32(hot[3]) / 255 * s.hot_t), down, s.down_t), radii = 5}
-	v.within(c, b)
-	g := v.box(c)
-	v.box_text(c, g, glyph, {family = .Icon, size = 10, weight = 400, line_height = 10}, v.color_mix(pal(c).sub, ink, s.hot_t))
-	v.box_describe(b, .Button, name)
+	if v.within(c, b) {
+		g := v.box(c)
+		v.box_text(c, g, glyph, {family = .Icon, size = 10, weight = 400, line_height = 10}, v.color_mix(pal(c).sub, ink, s.hot_t))
+		v.box_describe(b, .Button, name)
+	}
 	return s.clicked
 }
 

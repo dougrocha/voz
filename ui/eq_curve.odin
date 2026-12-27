@@ -64,53 +64,54 @@ eq_graph :: proc(c: ^v.Context, pr: ^dsp.Params, sel: ^int) -> (changed: bool) {
 	b := v.box(c, v.id_root("eq graph"), {.Clip})
 	b.width, b.height = v.dip(GRAPH_W), v.dip(GRAPH_H)
 	b.paint = {fill = pal(c).meter_bg, radii = 5}
-	v.within(c, b)
-	place := v.Rect{0, 0, GRAPH_W, GRAPH_H}
-	at, _ := v.rect_of(c, b.id)
-	for &band, i in pr.eq {
-		if band.kind == .Off do continue
-		n := v.box(c, v.id_root("eq point", i), {.Focusable, .Wheel, .Floating})
-		n.width, n.height = v.dip(NODE_HIT), v.dip(NODE_HIT)
-		n.paint.radii = NODE_HIT / 2
-		n.ring = .Inside
-		s := v.signal(c, n)
-		held := c.press.id == n.id
-		if held || s.focus_gained || c.press.id == 0 && s.hovered do sel^ = i
-		old := band
-		if s.double_clicked {
-			band = dsp.params_default().eq[i]
-			v.press_cancel(c) // the held press must not drag it away again
-		} else if (held || s.released) && c.mouse != s.press_at && at.h > 0 {
-			band.freq_hz = round_freq(x_freq(at, c.mouse.x))
-			band.gain_db = clamp(math.round((0.5 - (c.mouse.y - at.y) / at.h) * 2 * EQ_DB * 2) / 2, -EQ_DB, EQ_DB)
-		}
-		if s.wheel.y != 0 {
-			if band.kind == .Peaking {
-				band.q = clamp(math.round(band.q * math.pow(f32(1.15), s.wheel.y) * 10) / 10, PEAK_Q_MIN, PEAK_Q_MAX)
-			} else {
-				band.q = clamp(math.round((band.q + s.wheel.y * 0.05) * 100) / 100, SHELF_S_MIN, SHELF_S_MAX)
+	if v.within(c, b) {
+		place := v.Rect{0, 0, GRAPH_W, GRAPH_H}
+		at, _ := v.rect_of(c, b.id)
+		for &band, i in pr.eq {
+			if band.kind == .Off do continue
+			n := v.box(c, v.id_root("eq point", i), {.Focusable, .Wheel, .Floating})
+			n.width, n.height = v.dip(NODE_HIT), v.dip(NODE_HIT)
+			n.paint.radii = NODE_HIT / 2
+			n.ring = .Inside
+			s := v.signal(c, n)
+			held := c.press.id == n.id
+			if held || s.focus_gained || c.press.id == 0 && s.hovered do sel^ = i
+			old := band
+			if s.double_clicked {
+				band = dsp.params_default().eq[i]
+				v.press_cancel(c) // the held press must not drag it away again
+			} else if (held || s.released) && c.mouse != s.press_at && at.h > 0 {
+				band.freq_hz = round_freq(x_freq(at, c.mouse.x))
+				band.gain_db = clamp(math.round((0.5 - (c.mouse.y - at.y) / at.h) * 2 * EQ_DB * 2) / 2, -EQ_DB, EQ_DB)
 			}
+			if s.wheel.y != 0 {
+				if band.kind == .Peaking {
+					band.q = clamp(math.round(band.q * math.pow(f32(1.15), s.wheel.y) * 10) / 10, PEAK_Q_MIN, PEAK_Q_MAX)
+				} else {
+					band.q = clamp(math.round((band.q + s.wheel.y * 0.05) * 100) / 100, SHELF_S_MIN, SHELF_S_MAX)
+				}
+			}
+			for v.box_key(c, n, {key = .Up}) do band.gain_db = min(band.gain_db + 0.5, EQ_DB)
+			for v.box_key(c, n, {key = .Down}) do band.gain_db = max(band.gain_db - 0.5, -EQ_DB)
+			for v.box_key(c, n, {key = .Right}) do band.freq_hz = clamp(round_freq(band.freq_hz * 1.06), EQ_F_MIN, EQ_F_MAX)
+			for v.box_key(c, n, {key = .Left}) do band.freq_hz = clamp(round_freq(band.freq_hz / 1.06), EQ_F_MIN, EQ_F_MAX)
+			changed |= band != old
+
+			n.place.offset = {freq_x(place, band.freq_hz) - NODE_HIT / 2, gain_y(place, band.gain_db) - NODE_HIT / 2}
+			v.box_describe(n, .Progress, "EQ band", BAND_NUMS[i])
+			d := v.frame_new(c, Node_Draw)
+			d.index = i
+			n.draw_data, n.draw = d, node_draw
 		}
-		for v.box_key(c, n, {key = .Up}) do band.gain_db = min(band.gain_db + 0.5, EQ_DB)
-		for v.box_key(c, n, {key = .Down}) do band.gain_db = max(band.gain_db - 0.5, -EQ_DB)
-		for v.box_key(c, n, {key = .Right}) do band.freq_hz = clamp(round_freq(band.freq_hz * 1.06), EQ_F_MIN, EQ_F_MAX)
-		for v.box_key(c, n, {key = .Left}) do band.freq_hz = clamp(round_freq(band.freq_hz / 1.06), EQ_F_MIN, EQ_F_MAX)
-		changed |= band != old
+		for n := b.first; n != nil; n = n.next {
+			d := (^Node_Draw)(n.draw_data)
+			d.selected = d.index == sel^
+		}
 
-		n.place.offset = {freq_x(place, band.freq_hz) - NODE_HIT / 2, gain_y(place, band.gain_db) - NODE_HIT / 2}
-		v.box_describe(n, .Progress, "EQ band", BAND_NUMS[i])
-		d := v.frame_new(c, Node_Draw)
-		d.index = i
-		n.draw_data, n.draw = d, node_draw
+		d := v.frame_new(c, Graph_Draw)
+		d^ = {pr^, v.data(c, b.id, Eq_Curve)}
+		b.draw_data, b.draw = d, graph_draw
 	}
-	for n := b.first; n != nil; n = n.next {
-		d := (^Node_Draw)(n.draw_data)
-		d.selected = d.index == sel^
-	}
-
-	d := v.frame_new(c, Graph_Draw)
-	d^ = {pr^, v.data(c, b.id, Eq_Curve)}
-	b.draw_data, b.draw = d, graph_draw
 	return
 }
 
