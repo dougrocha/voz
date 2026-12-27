@@ -197,34 +197,35 @@ curve_update :: proc(k: ^Eq_Curve, pr: ^dsp.Params, cols: int) {
 eq_readout :: proc(c: ^v.Context, b: dsp.EQ_Band, index: int) {
 	style := c.theme.text[.Caption]
 	style.tabular = true
-	v.row(c, 0, {width = v.fill(), height = v.dip(ROW_H), pad = v.pad_xy(CARD_PAD, 0), align = .Center})
-	rule(c)
-	pair :: proc(c: ^v.Context, style: v.Text_Style, name, value: string, width, label: f32) {
-		text(c, name, style, pal(c).faint, v.dip(label))
-		text(c, value, style, pal(c).text, v.dip(width - label))
-	}
-	kind := "Off"
-	switch b.kind {
-	case .Peaking:    kind = "Peak"
-	case .Low_Shelf:  kind = "Low shelf"
-	case .High_Shelf: kind = "High shelf"
-	case .Off:
-	}
-	pair(c, style, "Band", BAND_NUMS[index], 48, 34)
-	text(c, kind, style, pal(c).text, v.dip(76))
+	if v.row(c, {width = v.fill(), height = v.dip(ROW_H), pad = v.pad_xy(CARD_PAD, 0), align = .Center}) {
+		rule(c)
+		pair :: proc(c: ^v.Context, style: v.Text_Style, name, value: string, width, label: f32) {
+			text(c, name, style, pal(c).faint, v.dip(label))
+			text(c, value, style, pal(c).text, v.dip(width - label))
+		}
+		kind := "Off"
+		switch b.kind {
+		case .Peaking:    kind = "Peak"
+		case .Low_Shelf:  kind = "Low shelf"
+		case .High_Shelf: kind = "High shelf"
+		case .Off:
+		}
+		pair(c, style, "Band", BAND_NUMS[index], 48, 34)
+		text(c, kind, style, pal(c).text, v.dip(76))
 
-	num: [24]u8
-	field: [32]u8
-	khz := b.freq_hz >= 1000
-	n := copy(field[:], num_text(num[:], khz ? b.freq_hz / 1000 : b.freq_hz, khz && math.mod(b.freq_hz, 1000) != 0 ? 2 : 0))
-	n += copy(field[n:], khz ? " kHz" : " Hz")
-	pair(c, style, "Freq", string(field[:n]), 104, 32)
+		num: [24]u8
+		field: [32]u8
+		khz := b.freq_hz >= 1000
+		n := copy(field[:], num_text(num[:], khz ? b.freq_hz / 1000 : b.freq_hz, khz && math.mod(b.freq_hz, 1000) != 0 ? 2 : 0))
+		n += copy(field[n:], khz ? " kHz" : " Hz")
+		pair(c, style, "Freq", string(field[:n]), 104, 32)
 
-	n = b.gain_db > 0 ? copy(field[:], "+") : 0
-	n += copy(field[n:], num_text(num[:], b.gain_db, 1))
-	n += copy(field[n:], " dB")
-	pair(c, style, "Gain", string(field[:n]), 104, 34)
-	pair(c, style, b.kind == .Peaking ? "Q" : "Slope", num_text(num[:], b.q, b.kind == .Peaking ? 1 : 2), 72, b.kind == .Peaking ? 18 : 38)
+		n = b.gain_db > 0 ? copy(field[:], "+") : 0
+		n += copy(field[n:], num_text(num[:], b.gain_db, 1))
+		n += copy(field[n:], " dB")
+		pair(c, style, "Gain", string(field[:n]), 104, 34)
+		pair(c, style, b.kind == .Peaking ? "Q" : "Slope", num_text(num[:], b.q, b.kind == .Peaking ? 1 : 2), 72, b.kind == .Peaking ? 18 : 38)
+	}
 }
 
 // Position of f along the graph's log axis, 0..1.

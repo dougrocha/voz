@@ -17,11 +17,7 @@ import v "veil:ui"
 
 @(private)
 text :: proc(c: ^v.Context, s: string, style: v.Text_Style, color: Color, width := v.Size{}, align := txt.Align.Start) -> ^v.Box {
-	b := v.box(c)
-	b.width = width
-	v.box_text(c, b, s, style, color, {trim = .Ellipsis, align = align})
-	v.box_describe(b, .Text, s)
-	return b
+	return v.text(c, s, style, color, {trim = .Ellipsis, align = align}, width)
 }
 
 // Text centered on cy inside a draw callback; x is its left, center or right by align. Pixels.
@@ -48,20 +44,26 @@ circle :: proc(l: ^vd.List, x, y, r: f32, color: Color) {
 	vd.rect(l, {x - r, y - r, 2 * r, 2 * r}, color, r)
 }
 
-@(private, deferred_out = v.pop)
-card :: proc(c: ^v.Context, height: v.Size) -> ^v.Box {
+@(private, deferred_in = card_end, require_results)
+card :: proc(c: ^v.Context, height: v.Size) -> bool {
 	b := v.stack_box(c, 0, .Column, {width = v.fill(), height = height})
 	b.paint = {fill = c.theme.colors.pane, stroke = c.theme.colors.pane_border, stroke_width = 1, radii = 6}
 	v.push(c, b)
-	return b
+	return true
+}
+
+@(private)
+card_end :: proc(c: ^v.Context, _: v.Size) {
+	v.pop(v.parent_box(c))
 }
 
 // A card's title, with an optional note at the right.
 @(private)
 card_head :: proc(c: ^v.Context, title: string, height: f32, note := "", note_ink := Color{}, on := true) {
-	v.row(c, 0, {width = v.fill(), height = v.dip(height), pad = {CARD_PAD, 4, CARD_PAD, 0}, gap = 12, align = .Center})
-	text(c, title, c.theme.text[.Strong], on ? pal(c).text : pal(c).faint)
-	text(c, note, c.theme.text[.Caption], note_ink, v.fill(), .End)
+	if v.row(c, {width = v.fill(), height = v.dip(height), pad = {CARD_PAD, 4, CARD_PAD, 0}, gap = 12, align = .Center}) {
+		text(c, title, c.theme.text[.Strong], on ? pal(c).text : pal(c).faint)
+		text(c, note, c.theme.text[.Caption], note_ink, v.fill(), .End)
+	}
 }
 
 // A hairline across the top of the enclosing row, inset like the text.
@@ -200,8 +202,7 @@ setting :: proc(c: ^v.Context, id: v.Id, height: f32, r: Row) -> (out: Row_Out) 
 		glow.width, glow.height = v.dip(CARD_W - 20), v.dip(height - 6)
 		glow.paint = {fill = v.color_mix(p.card, p.ctrl_hover, 0.6), radii = 5}
 	}
-	{
-		v.row(c, 0, {width = v.fill(), height = v.dip(r.about != "" ? 24 : 32), pad = v.pad_xy(CARD_PAD, 0), align = .Center})
+	if v.row(c, {width = v.fill(), height = v.dip(r.about != "" ? 24 : 32), pad = v.pad_xy(CARD_PAD, 0), align = .Center}) {
 		ink := r.off ? p.disabled : (r.quiet ? p.sub : p.text)
 		text(c, r.name, c.theme.text[.Body], ink, r.value != nil ? v.dip(NAME_W) : v.fill())
 		if r.value != nil {
@@ -219,16 +220,19 @@ setting :: proc(c: ^v.Context, id: v.Id, height: f32, r: Row) -> (out: Row_Out) 
 		}
 		if r.on != nil {
 			// Still a live switch, drawn dimmer: the block is skipped, you didn't turn it off.
-			hold := v.row(c, 0, {width = v.dip(SWITCH_W), align = .Center})
-			if r.on^ && (r.quiet || r.dim_switch) do hold.opacity = 0.5
-			out.switched = v.toggle(c, v.id(c, "switch"), r.on, r.name, r.off)
+			if v.row(c, {width = v.dip(SWITCH_W), align = .Center}) {
+				hold := v.parent_box(c)
+				if r.on^ && (r.quiet || r.dim_switch) do hold.opacity = 0.5
+				out.switched = v.toggle(c, r.on, r.name, r.off, id = "switch")
+			}
 		} else {
 			v.spacer(c, v.dip(SWITCH_W))
 		}
 	}
 	if r.about != "" {
-		v.row(c, 0, {width = v.fill(), pad = v.pad_xy(CARD_PAD, 0)})
-		text(c, r.about, c.theme.text[.Caption], r.off ? p.disabled : p.sub, v.fill())
+		if v.row(c, {width = v.fill(), pad = v.pad_xy(CARD_PAD, 0)}) {
+			text(c, r.about, c.theme.text[.Caption], r.off ? p.disabled : p.sub, v.fill())
+		}
 	}
 	return
 }
