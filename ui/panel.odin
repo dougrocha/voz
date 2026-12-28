@@ -51,7 +51,8 @@ Monitor_Model :: struct {
 	on:          ^bool,
 	volume_db:   ^f32,
 	devices:     []string, // [0] = "Default"
-	sel:         int,
+	sel:         int,      // -1: the saved device is not in the list
+	saved:       string,   // its name; "" = the first entry
 	status:      string,   // "" while off
 	status_kind: Status_Kind,
 }
@@ -60,8 +61,10 @@ Panel_Model :: struct {
 	params:       ^dsp.Params,
 	capture:      []string, // [0] = "Default"
 	playback:     []string, // [0] = "Auto (VB-Cable)"
-	capture_sel:  int,
+	capture_sel:  int, // -1: the saved device is not in the list
 	playback_sel: int,
+	capture_saved:  string, // the saved names; "" = the first entry
+	playback_saved: string,
 	status:       string,
 	status_kind:  Status_Kind,
 	notice:       string, // shown in place of an Ok status
@@ -255,13 +258,13 @@ caption_button :: proc(c: ^v.Context, id: v.Id, glyph, name: string, region: v.R
 	return s.clicked
 }
 
-// Name and a device list. Returns the picked entry, or -1.
+// Name and a device list, which shows the saved name when nothing in it is selected. Returns the picked entry, or -1.
 @(private)
-device_row :: proc(c: ^v.Context, id: v.Id, name: string, items: []string, sel: int, warn: Color) -> (picked: int) {
+device_row :: proc(c: ^v.Context, id: v.Id, name: string, items: []string, sel: int, saved: string, warn: Color) -> (picked: int) {
 	picked = -1
 	if v.row(c, {width = v.fill(), height = v.dip(ROW_H), pad = v.pad_xy(CARD_PAD, 0), align = .Center}) {
 		text(c, name, c.theme.text[.Body], pal(c).text, v.dip(NAME_W))
-		list := v.combo(c, id, device_short(items[sel]), name, width = v.fill())
+		list := v.combo(c, id, device_short(sel < 0 ? saved : items[sel]), name, width = v.fill())
 		if warn[3] > 0 do list.box.paint.stroke = warn // the cause of the note above
 		menu := v.combo_menu(id)
 		if list.open do v.menu_open(c, menu, v.anchor_box(id, match_width = true))
@@ -294,9 +297,9 @@ page_main :: proc(c: ^v.Context, p: ^Panel, m: ^Panel_Model, res: ^Panel_Result)
 			note = "Output is not a cable, so calls won't hear voz"
 		}
 		card_head(c, "Devices", 34, note, ink)
-		if i := device_row(c, v.id_root("capture"), "Microphone", m.capture, m.capture_sel, {}); i >= 0 do res.capture = i
-		if i := device_row(c, v.id_root("playback"), "Output", m.playback, m.playback_sel, not_cable ? inks.amber : {}); i >= 0 do res.playback = i
-		if i := device_row(c, v.id_root("monitor"), "Monitor", mm.devices, mm.sel, refused ? ink : {}); i >= 0 do res.monitor_dev = i
+		if i := device_row(c, v.id_root("capture"), "Microphone", m.capture, m.capture_sel, m.capture_saved, {}); i >= 0 do res.capture = i
+		if i := device_row(c, v.id_root("playback"), "Output", m.playback, m.playback_sel, m.playback_saved, not_cable ? inks.amber : {}); i >= 0 do res.playback = i
+		if i := device_row(c, v.id_root("monitor"), "Monitor", mm.devices, mm.sel, mm.saved, refused ? ink : {}); i >= 0 do res.monitor_dev = i
 		out := setting(c, v.id_root("hear"), 38, {
 			name = "Hear yourself", on = mm.on, value = mm.volume_db, line = true, dim_switch = refused,
 			slider = {lo = dsp.MONITOR_DB_MIN, hi = dsp.MONITOR_DB_MAX, step = 0.5, unit = " dB", def = dsp.MONITOR_DB_DEFAULT, off = refused, note = refused ? "Paused" : ""},
