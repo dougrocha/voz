@@ -3,11 +3,10 @@ package config
 import "core:strings"
 
 // Global shortcuts, written as text: "Ctrl+Shift+B", "Alt+F9", "MediaPlayPause", "" = unbound.
-// Keys and modifiers are platform neutral; each host maps them to its own codes.
 
 Hotkey_Action :: enum u8 { Toggle_Bypass, Toggle_Mute, Push_To_Talk }
 
-Hotkey_Mod :: enum u8 { Ctrl, Shift, Alt, Super } // Super: the Windows / Cmd key
+Hotkey_Mod :: enum u8 { Ctrl, Shift, Alt, Super } // Super: the Windows key
 
 Hotkey_Mods :: bit_set[Hotkey_Mod; u8]
 
@@ -61,8 +60,8 @@ KEY_NAMES := [Key]string{
 @(rodata)
 MOD_NAMES := [Hotkey_Mod]string{.Ctrl = "Ctrl", .Shift = "Shift", .Alt = "Alt", .Super = "Super"}
 
-// "ctrl + shift + b" -> {Ctrl, Shift}, B. Also takes Control, Option (Alt), Win / Cmd / Meta
-// (Super). "" is unbound. ok is false for an unknown name, no key, or two keys.
+// "ctrl + shift + b" -> {Ctrl, Shift}, B. Also takes Control and Win (Super). "" is unbound.
+// ok is false for an unknown name, no key, or two keys.
 hotkey_parse :: proc(s: string) -> (hk: Hotkey, ok: bool) {
 	if len(strings.trim_space(s)) == 0 do return {}, true
 	rest := s
@@ -89,9 +88,9 @@ mod_find :: proc(p: string) -> (Hotkey_Mod, bool) {
 		return .Ctrl, true
 	case strings.equal_fold(p, "shift"):
 		return .Shift, true
-	case strings.equal_fold(p, "alt"), strings.equal_fold(p, "option"):
+	case strings.equal_fold(p, "alt"):
 		return .Alt, true
-	case strings.equal_fold(p, "super"), strings.equal_fold(p, "win"), strings.equal_fold(p, "cmd"), strings.equal_fold(p, "meta"):
+	case strings.equal_fold(p, "super"), strings.equal_fold(p, "win"):
 		return .Super, true
 	}
 	return .Ctrl, false

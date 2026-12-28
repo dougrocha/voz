@@ -163,11 +163,10 @@ mod_of :: proc(k: input.Key) -> (config.Hotkey_Mod, bool) {
 	return .Ctrl, false
 }
 
-// "Ctrl+Shift+B" with the modifier names people know on this OS. waiting: the modifiers held
+// "Ctrl+Shift+B" with the modifier names people know on Windows. waiting: the modifiers held
 // so far with a trailing "+" for the key still to come, or "Press keys" if none.
 hotkey_text :: proc(hk: config.Hotkey, buf: []u8, waiting := false) -> string {
-	SUPER :: "Win" when ODIN_OS == .Windows else ("Cmd" when ODIN_OS == .Darwin else "Super")
-	NAMES :: [config.Hotkey_Mod]string{.Ctrl = "Ctrl", .Shift = "Shift", .Alt = "Alt", .Super = SUPER}
+	NAMES :: [config.Hotkey_Mod]string{.Ctrl = "Ctrl", .Shift = "Shift", .Alt = "Alt", .Super = "Win"}
 	if waiting && hk.mods == {} do return "Press a shortcut"
 	names := NAMES
 	n := 0

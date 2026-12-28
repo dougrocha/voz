@@ -165,7 +165,7 @@ close_quits = false
 hotkeys_as_text :: proc(t: ^testing.T) {
 	hk, ok := config.hotkey_parse(" ctrl + Shift+b ")
 	testing.expect(t, ok && hk == config.Hotkey{{.Ctrl, .Shift}, .B})
-	hk, ok = config.hotkey_parse("Cmd+Option+F9")
+	hk, ok = config.hotkey_parse("Win+Alt+F9")
 	testing.expect(t, ok && hk == config.Hotkey{{.Super, .Alt}, .F9})
 	hk, ok = config.hotkey_parse("MediaPlayPause")
 	testing.expect(t, ok && hk == config.Hotkey{{}, .Media_Play_Pause})
@@ -195,11 +195,9 @@ hotkeys_as_text :: proc(t: ^testing.T) {
 // A config.Path for name in dir.
 path_in :: proc(dir, name: string) -> (p: config.Path, s: string) {
 	s = strings.concatenate({dir, "/", name}, context.temp_allocator)
-	when ODIN_OS == .Windows do utf16.encode_string(p[:len(p) - 1], s)
-	else do copy(p[:len(p) - 1], s)
+	utf16.encode_string(p[:len(p) - 1], s)
 	return
 }
-_ :: utf16 // used only on Windows
 
 @(test)
 config_load_and_save_on_disk :: proc(t: ^testing.T) {

@@ -1,6 +1,6 @@
 package tests
 
-// Offline tests: `odin test tests`. Platform independent (dsp + shared only).
+// Offline tests: `odin run tools/build -- test`.
 
 import "core:math"
 import "core:sync"
