@@ -6,13 +6,9 @@ package dsp
 
 RNNOISE_FRAME :: 480 // 10 ms @ 48 kHz
 
-when ODIN_OS == .Windows {
-	@(private) RNNOISE_LIB :: "../vendor/rnnoise/rnnoise.lib"
-} else {
-	@(private) RNNOISE_LIB :: "../vendor/rnnoise/librnnoise.a"
-}
+@(private) RNNOISE_LIB :: "../vendor/rnnoise/rnnoise.lib"
 when !#exists(RNNOISE_LIB) {
-	#panic("RNNoise isn't built: run vendor/rnnoise/build_rnnoise.bat (Windows) or build_rnnoise.sh")
+	#panic("RNNoise isn't built: run vendor/rnnoise/build_rnnoise.bat")
 }
 
 foreign import rnnoise { RNNOISE_LIB }

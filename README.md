@@ -19,12 +19,8 @@ Close to tray in Settings.
 
 ## Settings
 
-Settings are in a file called `config`, with a short note on each value. It has no extension, but it is plain
-[TOML](https://toml.io):
-
-- Windows: `%APPDATA%\voz\`
-- Linux: `$XDG_CONFIG_HOME/voz/`, else `~/.config/voz/`
-- macOS: `~/Library/Application Support/voz/`
+Settings are in `%APPDATA%\voz\config`, with a short note on each value. It has no extension, but it is plain
+[TOML](https://toml.io).
 
 Edits apply when you save, while voz runs.
 
@@ -57,8 +53,7 @@ Needs Visual Studio Build Tools (Desktop development with C++: `cl.exe`, `link.e
 odin run tools/build -- run
 ```
 
-Leave out `run` to list the rest: a release `voz.exe`, tests, a PNG of every page, and timings. Tests that don't
-need veil also run on other systems, after `sh vendor/rnnoise/build_rnnoise.sh`, with `odin test tests`.
+Leave out `run` to list the rest: a release `voz.exe`, tests, a PNG of every page, and timings.
 
 Noise suppression is [RNNoise](https://gitlab.xiph.org/xiph/rnnoise) 0.2 (BSD-3), built for AVX2 (Haswell, Zen and
 newer). Older CPUs run without it.
