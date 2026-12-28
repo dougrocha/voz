@@ -69,7 +69,7 @@ main :: proc() {
 		rgba := make([]u8, s * s * 4)
 		draw(s, rgba)
 		pngs[i].buf = make([dynamic]u8)
-		stbi.write_png_to_func(png_append, &pngs[i], s, s, 4, raw_data(rgba), s * 4)
+		stbi.write_png_to_func(png_append, &pngs[i], s, s, 4, raw_data(rgba), c.ptrdiff_t(s * 4))
 		if i == len(sizes) - 1 && len(os.args) > 2 {
 			_ = os.write_entire_file(os.args[2], pngs[i].buf[:])
 		}
