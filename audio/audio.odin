@@ -76,15 +76,28 @@ TSC_MEASURE_MIN :: 2 * time.Millisecond // the clock steps in 100 ns: 0.005% at 
 
 tsc_mark :: proc "contextless" (e: ^Engine) {
 	if !time.has_invariant_tsc() do return // the guard stays off
-	e.tsc_from = {true, time.tick_now(), intrinsics.read_cycle_counter()}
+	e.tsc_from = tsc_read()
+}
+
+// Reads both together. The thread can be switched out between the two, which would put them
+// milliseconds apart, so it tries a few times and keeps the closest pair.
+tsc_read :: proc "contextless" () -> (best: Tsc_Reading) {
+	closest := max(i64)
+	for _ in 0 ..< 8 {
+		before := intrinsics.read_cycle_counter()
+		tick := time.tick_now()
+		apart := intrinsics.read_cycle_counter() - before
+		if apart < closest do closest, best = apart, {true, tick, before + apart / 2}
+	}
+	return
 }
 
 tsc_measure :: proc "contextless" (e: ^Engine) {
 	if e.tsc_hz != 0 || !e.tsc_from.taken do return
 	for time.tick_since(e.tsc_from.tick) < TSC_MEASURE_MIN do intrinsics.cpu_relax()
-	ns := time.duration_nanoseconds(time.tick_since(e.tsc_from.tick))
-	cycles := intrinsics.read_cycle_counter() - e.tsc_from.cycles
-	e.tsc_hz = u64(u128(cycles) * 1_000_000_000 / u128(ns))
+	now := tsc_read()
+	ns := time.duration_nanoseconds(time.tick_diff(e.tsc_from.tick, now.tick))
+	e.tsc_hz = u64(u128(now.cycles - e.tsc_from.cycles) * 1_000_000_000 / u128(ns))
 }
 
 engine_init :: proc(e: ^Engine, x: ^shared.Param_Exchange, m: ^shared.Meters) -> bool {

@@ -36,8 +36,8 @@ overload_guard_starts_over_after_suspending :: proc(t: ^testing.T) {
 	}
 }
 
-// The overload guard's cycle counter rate, measured from two readings instead of a sleep,
-// must be the rate the sleeping measurement gives.
+// The overload guard's cycle counter rate, measured over about 2 ms, must be the rate that
+// 100 ms gives.
 @(test)
 tsc_rate_from_two_readings :: proc(t: ^testing.T) {
 	if !time.has_invariant_tsc() do return
@@ -45,8 +45,10 @@ tsc_rate_from_two_readings :: proc(t: ^testing.T) {
 	defer free(e)
 	audio.tsc_mark(e)
 	audio.tsc_measure(e)
-	slept, ok := time.tsc_frequency(100 * time.Millisecond)
-	if !ok do return
-	off := abs(f64(e.tsc_hz) - f64(slept)) / f64(slept)
-	testing.expectf(t, off < 0.01, "two readings gave %d Hz, sleeping gave %d Hz", e.tsc_hz, slept)
+	from := audio.tsc_read()
+	time.sleep(100 * time.Millisecond)
+	to := audio.tsc_read()
+	slept := f64(to.cycles - from.cycles) / time.duration_seconds(time.tick_diff(from.tick, to.tick))
+	off := abs(f64(e.tsc_hz) - slept) / slept
+	testing.expectf(t, off < 0.01, "2 ms gave %d Hz, 100 ms gave %.0f Hz", e.tsc_hz, slept)
 }
