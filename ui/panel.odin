@@ -107,32 +107,32 @@ panel_init :: proc "contextless" (p: ^Panel) {
 // One build of the window. veil may ask for a second build in the same frame, so results add up in
 // res: start it at PANEL_NOTHING.
 panel_view :: proc(c: ^v.Context, p: ^Panel, m: ^Panel_Model, res: ^Panel_Result) {
-	v.column(c, 0, {width = v.fill(), height = v.fill()})
-	title_bar(c, p, m, res)
-	{
-		v.row(c, 0, {width = v.fill(), height = v.dip(CONTENT_H), pad = v.pad_xy(16, 0), gap = 12})
-		meter(c, p, m, res)
-		v.column(c, v.id_root("page", int(p.page)), {width = v.dip(CARD_W), height = v.fill(), gap = 8})
-		switch p.page {
-		case .Main:     page_main(c, p, m, res)
-		case .EQ:       page_eq(c, p, m, res)
-		case .Advanced: page_advanced(c, p, m, res)
-		case .Settings: page_settings(c, p, m, res)
+	if v.column(c, {width = v.fill(), height = v.fill()}) {
+		title_bar(c, p, m, res)
+		if v.row(c, {width = v.fill(), height = v.dip(CONTENT_H), pad = v.pad_xy(16, 0), gap = 12}) {
+			meter(c, p, m, res)
+			if v.column(c, {width = v.dip(CARD_W), height = v.fill(), gap = 8}, id = v.id_root("page", int(p.page))) {
+				switch p.page {
+				case .Main:     page_main(c, p, m, res)
+				case .EQ:       page_eq(c, p, m, res)
+				case .Advanced: page_advanced(c, p, m, res)
+				case .Settings: page_settings(c, p, m, res)
+				}
+			}
 		}
-	}
-	if p.page != .Settings do p.capturing = false
-	{
-		v.row(c, 0, {width = v.fill(), height = v.dip(FOOTER), pad = v.pad_xy(16, 0), align = .Center})
-		buf: [96]u8
-		line, kind := status_line(p, m, buf[:])
-		ink := pal(c).sub // quiet when all is well, so the alerts stand out
-		if kind != .Ok do ink = kind == .Warn ? pal(c).amber : pal(c).red
-		text(c, line, c.theme.text[.Body], ink, v.fill())
-	}
-	// Last, so an open list or a capture takes Esc first.
-	if v.shortcut(c, {key = .Escape}) {
-		if p.page != .Main { p.page = .Main; c.rebuild = true }
-		else do res.hide = true
+		if p.page != .Settings do p.capturing = false
+		if v.row(c, {width = v.fill(), height = v.dip(FOOTER), pad = v.pad_xy(16, 0), align = .Center}) {
+			buf: [96]u8
+			line, kind := status_line(p, m, buf[:])
+			ink := pal(c).sub // quiet when all is well, so the alerts stand out
+			if kind != .Ok do ink = kind == .Warn ? pal(c).amber : pal(c).red
+			text(c, line, c.theme.text[.Body], ink, v.fill())
+		}
+		// Last, so an open list or a capture takes Esc first.
+		if v.shortcut(c, {key = .Escape}) {
+			if p.page != .Main { p.page = .Main; c.rebuild = true }
+			else do res.hide = true
+		}
 	}
 }
 
@@ -162,37 +162,38 @@ status_line :: proc(p: ^Panel, m: ^Panel_Model, buf: []u8) -> (string, Status_Ki
 
 @(private)
 title_bar :: proc(c: ^v.Context, p: ^Panel, m: ^Panel_Model, res: ^Panel_Result) {
-	bar := v.row(c, 0, {width = v.fill(), height = v.dip(HEADER), pad = {18, 0, 8, 0}, align = .Center})
-	bar.region = .Caption
-	{
-		v.row(c, 0, {gap = 2, align = .Center, height = v.dip(16)})
-		for h in ([3]f32{8, 14, 10}) {
-			b := v.box(c)
-			b.width, b.height = v.dip(3), v.dip(h)
-			b.paint = {fill = pal(c).accent, radii = 1.5}
+	if v.row(c, {width = v.fill(), height = v.dip(HEADER), pad = {18, 0, 8, 0}, align = .Center}) {
+		bar := v.parent_box(c)
+		bar.region = .Caption
+		if v.row(c, {gap = 2, align = .Center, height = v.dip(16)}) {
+			for h in ([3]f32{8, 14, 10}) {
+				b := v.box(c)
+				b.width, b.height = v.dip(3), v.dip(h)
+				b.paint = {fill = pal(c).accent, radii = 1.5}
+			}
 		}
-	}
-	v.spacer(c, v.dip(9))
-	text(c, "voz", c.theme.text[.Title], pal(c).text)
-	v.spacer(c, v.dip(12))
-	names := [Page]string{.Main = "Main", .EQ = "EQ", .Advanced = "Advanced", .Settings = "Settings"}
-	for name, page in names {
-		if tab(c, v.id_root("tab", int(page)), name, p.page == page) && p.page != page {
-			p.page = page
-			c.rebuild = true
+		v.spacer(c, v.dip(9))
+		text(c, "voz", c.theme.text[.Title], pal(c).text)
+		v.spacer(c, v.dip(12))
+		names := [Page]string{.Main = "Main", .EQ = "EQ", .Advanced = "Advanced", .Settings = "Settings"}
+		for name, page in names {
+			if tab(c, v.id_root("tab", int(page)), name, p.page == page) && p.page != page {
+				p.page = page
+				c.rebuild = true
+			}
 		}
+		v.spacer(c, v.fill())
+		// On, they name the state they are in.
+		if state_button(c, v.id_root("bypass"), m.params.bypass ? "Bypassed" : "Bypass", m.params.bypass, pal(c).amber, pal(c).on_amber) {
+			m.params.bypass = !m.params.bypass
+			res.params = true
+		}
+		v.spacer(c, v.dip(8))
+		if state_button(c, v.id_root("mute"), m.muted ? "Muted" : "Mute", m.muted, pal(c).mute, {255, 255, 255, 255}) do res.mute = true
+		v.spacer(c, v.dip(8))
+		if caption_button(c, v.id_root("minimize"), "\uE921", "Hide", .Minimize) do res.hide = true
+		if caption_button(c, v.id_root("close"), "\uE8BB", "Close", .Close) do res.close = true
 	}
-	v.spacer(c, v.fill())
-	// On, they name the state they are in.
-	if state_button(c, v.id_root("bypass"), m.params.bypass ? "Bypassed" : "Bypass", m.params.bypass, pal(c).amber, pal(c).on_amber) {
-		m.params.bypass = !m.params.bypass
-		res.params = true
-	}
-	v.spacer(c, v.dip(8))
-	if state_button(c, v.id_root("mute"), m.muted ? "Muted" : "Mute", m.muted, pal(c).mute, {255, 255, 255, 255}) do res.mute = true
-	v.spacer(c, v.dip(8))
-	if caption_button(c, v.id_root("minimize"), "\uE921", "Hide", .Minimize) do res.hide = true
-	if caption_button(c, v.id_root("close"), "\uE8BB", "Close", .Close) do res.close = true
 }
 
 // Quiet text, with a line under the page you're on.
@@ -201,17 +202,18 @@ tab :: proc(c: ^v.Context, id: v.Id, name: string, selected: bool) -> bool {
 	b := v.stack_box(c, id, .Row, {flags = {.Clickable, .Focusable}, height = v.dip(HEADER), pad = v.pad_xy(10, 0), align = .Center})
 	b.ring = .Inside
 	s := v.signal(c, b)
-	v.within(c, b)
-	t := v.frame_new(c, f32)
-	t^ = v.anim(c, id, selected ? 1 : 0)
-	text(c, name, c.theme.text[.Body], v.color_mix(pal(c).sub, pal(c).text, max(t^, s.hot_t)))
-	b.draw_data = t
-	b.draw = proc(c: ^v.Context, b: ^v.Box, l: ^vd.List) {
-		k := c.scale
-		line := vd.rect_snap({b.rect.x + 10 * k, b.rect.y + (HEADER - 9) * k, b.rect.w - 20 * k, 2 * k})
-		vd.rect(l, line, v.color_alpha(pal(c).accent, (^f32)(b.draw_data)^), k)
+	if v.within(c, b) {
+		t := v.frame_new(c, f32)
+		t^ = v.anim(c, id, selected ? 1 : 0)
+		text(c, name, c.theme.text[.Body], v.color_mix(pal(c).sub, pal(c).text, max(t^, s.hot_t)))
+		b.draw_data = t
+		b.draw = proc(c: ^v.Context, b: ^v.Box, l: ^vd.List) {
+			k := c.scale
+			line := vd.rect_snap({b.rect.x + 10 * k, b.rect.y + (HEADER - 9) * k, b.rect.w - 20 * k, 2 * k})
+			vd.rect(l, line, v.color_alpha(pal(c).accent, (^f32)(b.draw_data)^), k)
+		}
+		v.box_describe(b, .Tab, name, "", selected ? {.Selected} : {})
 	}
-	v.box_describe(b, .Tab, name, "", selected ? {.Selected} : {})
 	return s.clicked
 }
 
@@ -229,9 +231,10 @@ state_button :: proc(c: ^v.Context, id: v.Id, name: string, on: bool, fill, ink:
 		stroke = v.color_mix(v.color_mix(p.bg, p.text, 0.18), fill, t),
 		stroke_width = 1, radii = 5,
 	}
-	v.within(c, b)
-	text(c, name, c.theme.text[.Body], on ? ink : p.text)
-	v.box_describe(b, .Toggle, name, "", on ? {.Checked} : {})
+	if v.within(c, b) {
+		text(c, name, c.theme.text[.Body], on ? ink : p.text)
+		v.box_describe(b, .Toggle, name, "", on ? {.Checked} : {})
+	}
 	return s.clicked
 }
 
@@ -244,10 +247,11 @@ caption_button :: proc(c: ^v.Context, id: v.Id, glyph, name: string, region: v.R
 	hot, down, ink := colors.hover, colors.down, pal(c).text
 	if region == .Close do hot, down, ink = colors.close_hover, colors.close_down, colors.on_close
 	b.paint = {fill = v.color_mix(v.color_alpha(hot, f32(hot[3]) / 255 * s.hot_t), down, s.down_t), radii = 5}
-	v.within(c, b)
-	g := v.box(c)
-	v.box_text(c, g, glyph, {family = .Icon, size = 10, weight = 400, line_height = 10}, v.color_mix(pal(c).sub, ink, s.hot_t))
-	v.box_describe(b, .Button, name)
+	if v.within(c, b) {
+		g := v.box(c)
+		v.box_text(c, g, glyph, {family = .Icon, size = 10, weight = 400, line_height = 10}, v.color_mix(pal(c).sub, ink, s.hot_t))
+		v.box_describe(b, .Button, name)
+	}
 	return s.clicked
 }
 
@@ -255,18 +259,18 @@ caption_button :: proc(c: ^v.Context, id: v.Id, glyph, name: string, region: v.R
 @(private)
 device_row :: proc(c: ^v.Context, id: v.Id, name: string, items: []string, sel: int, warn: Color) -> (picked: int) {
 	picked = -1
-	v.row(c, 0, {width = v.fill(), height = v.dip(ROW_H), pad = v.pad_xy(CARD_PAD, 0), align = .Center})
-	text(c, name, c.theme.text[.Body], pal(c).text, v.dip(NAME_W))
-	list := v.combo(c, id, device_short(items[sel]), name, width = v.fill())
-	if warn[3] > 0 do list.box.paint.stroke = warn // the cause of the note above
-	menu := v.combo_menu(id)
-	if list.open do v.menu_open(c, menu, v.anchor_box(id, match_width = true))
-	if v.menu_begin(c, menu, name, v.dip(CARD_W - 2 * CARD_PAD - NAME_W)) {
-		for item, i in items {
-			if v.menu_item(c, item, {id = v.id_child(menu, "item", i), checked = i == sel}) && i != sel do picked = i
-			if i == 0 && len(items) > 1 do v.menu_separator(c) // the first follows the system; the rest are devices
+	if v.row(c, {width = v.fill(), height = v.dip(ROW_H), pad = v.pad_xy(CARD_PAD, 0), align = .Center}) {
+		text(c, name, c.theme.text[.Body], pal(c).text, v.dip(NAME_W))
+		list := v.combo(c, id, device_short(items[sel]), name, width = v.fill())
+		if warn[3] > 0 do list.box.paint.stroke = warn // the cause of the note above
+		menu := v.combo_menu(id)
+		if list.open do v.menu_open(c, menu, v.anchor_box(id, match_width = true))
+		if v.menu(c, menu, name, v.dip(CARD_W - 2 * CARD_PAD - NAME_W)) {
+			for item, i in items {
+				if v.menu_item(c, item, {id = v.id_child(menu, "item", i), checked = i == sel}) && i != sel do picked = i
+				if i == 0 && len(items) > 1 do v.menu_separator(c) // the first follows the system; the rest are devices
+			}
 		}
-		v.menu_end(c)
 	}
 	return
 }
@@ -278,9 +282,8 @@ device_row :: proc(c: ^v.Context, id: v.Id, name: string, items: []string, sel: 
 page_main :: proc(c: ^v.Context, p: ^Panel, m: ^Panel_Model, res: ^Panel_Result) {
 	pr, mm, d := m.params, &m.monitor, dsp.params_default()
 	inks := pal(c)
-	{
-		// Where the sound comes from and goes.
-		card(c, v.dip(194))
+	// Where the sound comes from and goes.
+	if card(c, v.dip(194)) {
 		refused := mm.on^ && mm.status_kind != .Ok && len(mm.status) > 0
 		not_cable := !refused && m.playback_sel > 0 && !strings.contains(m.playback[m.playback_sel], "CABLE")
 		note, ink := "", inks.amber
@@ -302,41 +305,43 @@ page_main :: proc(c: ^v.Context, p: ^Panel, m: ^Panel_Model, res: ^Panel_Result)
 	}
 
 	// The chain, in signal order. Bypass skips it but the rows stay editable.
-	card(c, v.fill())
-	card_head(c, "Processing", 34, pr.bypass ? "Not applied while bypassed" : "", inks.amber)
-	q := pr.bypass
-	link := link_now(c)
-	out := setting(c, v.id_root("input gain"), ROW_H, {name = "Input gain", value = &pr.input_gain_db, quiet = q, slider = {lo = -24, hi = 24, step = 0.5, unit = " dB", def = d.input_gain_db}})
-	res.params |= out.slid
-	out = setting(c, v.id_root("ns"), ROW_H, {name = "Noise suppression", on = &pr.ns_on, value = &pr.ns_strength, quiet = q, line = true, slider = {lo = 0, hi = 1, step = 0.05, mul = 100, unit = "%", def = d.ns_strength}})
-	res.params |= out.slid || out.switched
-	if out.switched && pr.ns_on do p.ns_suspended = false // re-enabling clears the overload notice
-	out = setting(c, v.id_root(GATE_ROW), ROW_H, {name = "Gate", on = &pr.gate_on, value = &pr.gate_thresh_db, quiet = q, line = true, lit = link == .Gate, slider = {lo = METER_DB_MIN, hi = 0, step = 1, unit = " dB", def = d.gate_thresh_db}})
-	res.params |= out.slid || out.switched
-	out = setting(c, v.id_root(COMP_ROW), ROW_H, {name = "Compressor", on = &pr.comp_on, value = &pr.comp_thresh_db, quiet = q, line = true, lit = link == .Comp, slider = {lo = METER_DB_MIN, hi = 0, step = 1, unit = " dB", def = d.comp_thresh_db}})
-	res.params |= out.slid || out.switched
-	out = setting(c, v.id_root("output gain"), ROW_H, {name = "Output gain", value = &pr.output_gain_db, quiet = q, line = true, slider = {lo = -24, hi = 24, step = 0.5, unit = " dB", def = d.output_gain_db}})
-	res.params |= out.slid
-	out = setting(c, v.id_root("limiter"), ROW_H, {name = "Limiter", on = &pr.limiter_on, value = &pr.limiter_ceiling_db, quiet = q, line = true, slider = {lo = -12, hi = 0, step = 0.5, unit = " dB", def = d.limiter_ceiling_db}})
-	res.params |= out.slid || out.switched
+	if card(c, v.fill()) {
+		card_head(c, "Processing", 34, pr.bypass ? "Not applied while bypassed" : "", inks.amber)
+		q := pr.bypass
+		link := link_now(c)
+		out := setting(c, v.id_root("input gain"), ROW_H, {name = "Input gain", value = &pr.input_gain_db, quiet = q, slider = {lo = -24, hi = 24, step = 0.5, unit = " dB", def = d.input_gain_db}})
+		res.params |= out.slid
+		out = setting(c, v.id_root("ns"), ROW_H, {name = "Noise suppression", on = &pr.ns_on, value = &pr.ns_strength, quiet = q, line = true, slider = {lo = 0, hi = 1, step = 0.05, mul = 100, unit = "%", def = d.ns_strength}})
+		res.params |= out.slid || out.switched
+		if out.switched && pr.ns_on do p.ns_suspended = false // re-enabling clears the overload notice
+		out = setting(c, v.id_root(GATE_ROW), ROW_H, {name = "Gate", on = &pr.gate_on, value = &pr.gate_thresh_db, quiet = q, line = true, lit = link == .Gate, slider = {lo = METER_DB_MIN, hi = 0, step = 1, unit = " dB", def = d.gate_thresh_db}})
+		res.params |= out.slid || out.switched
+		out = setting(c, v.id_root(COMP_ROW), ROW_H, {name = "Compressor", on = &pr.comp_on, value = &pr.comp_thresh_db, quiet = q, line = true, lit = link == .Comp, slider = {lo = METER_DB_MIN, hi = 0, step = 1, unit = " dB", def = d.comp_thresh_db}})
+		res.params |= out.slid || out.switched
+		out = setting(c, v.id_root("output gain"), ROW_H, {name = "Output gain", value = &pr.output_gain_db, quiet = q, line = true, slider = {lo = -24, hi = 24, step = 0.5, unit = " dB", def = d.output_gain_db}})
+		res.params |= out.slid
+		out = setting(c, v.id_root("limiter"), ROW_H, {name = "Limiter", on = &pr.limiter_on, value = &pr.limiter_ceiling_db, quiet = q, line = true, slider = {lo = -12, hi = 0, step = 0.5, unit = " dB", def = d.limiter_ceiling_db}})
+		res.params |= out.slid || out.switched
+	}
 }
 
 // The EQ on its own page, so the graph has room: high-pass, the selected band, the graph.
 @(private)
 page_eq :: proc(c: ^v.Context, p: ^Panel, m: ^Panel_Model, res: ^Panel_Result) {
 	pr, d := m.params, dsp.params_default()
-	card(c, v.fill())
-	v.spacer(c, v.dip(4))
-	out := setting(c, v.id_root("highpass"), ROW_H, {name = "High-pass", on = &pr.highpass_on, value = &pr.highpass_hz, slider = {lo = 20, hi = 300, step = 5, unit = " Hz", def = d.highpass_hz}})
-	res.params |= out.slid || out.switched
-	if pr.eq[p.eq_sel].kind == .Off do for b, i in pr.eq do if b.kind != .Off { p.eq_sel = i; break }
-	eq_readout(c, pr.eq[p.eq_sel], p.eq_sel)
-	{
-		v.row(c, 0, {width = v.fill(), pad = v.pad_xy(CARD_PAD, 0)})
-		res.params |= eq_graph(c, pr, &p.eq_sel)
+	if card(c, v.fill()) {
+		v.spacer(c, v.dip(4))
+		out := setting(c, v.id_root("highpass"), ROW_H, {name = "High-pass", on = &pr.highpass_on, value = &pr.highpass_hz, slider = {lo = 20, hi = 300, step = 5, unit = " Hz", def = d.highpass_hz}})
+		res.params |= out.slid || out.switched
+		if pr.eq[p.eq_sel].kind == .Off do for b, i in pr.eq do if b.kind != .Off { p.eq_sel = i; break }
+		eq_readout(c, pr.eq[p.eq_sel], p.eq_sel)
+		if v.row(c, {width = v.fill(), pad = v.pad_xy(CARD_PAD, 0)}) {
+			res.params |= eq_graph(c, pr, &p.eq_sel)
+		}
+		if v.row(c, {width = v.fill(), height = v.fill(), pad = v.pad_xy(CARD_PAD, 0), align = .Center}) {
+			text(c, "Drag a point to move it, scroll to change Q, double-click to reset", c.theme.text[.Caption], pal(c).sub, v.fill())
+		}
 	}
-	v.row(c, 0, {width = v.fill(), height = v.fill(), pad = v.pad_xy(CARD_PAD, 0), align = .Center})
-	text(c, "Drag a point to move it, scroll to change Q, double-click to reset", c.theme.text[.Caption], pal(c).sub, v.fill())
 }
 
 @(private)
@@ -344,8 +349,7 @@ page_advanced :: proc(c: ^v.Context, p: ^Panel, m: ^Panel_Model, res: ^Panel_Res
 	pr, d := m.params, dsp.params_default()
 	HEAD :: 34
 	ROW  :: f32(CONTENT_H - 2 * (HEAD + 6) - 8) / 7 // seven rows share the page, so neither card has a blank end
-	{
-		card(c, v.dip(HEAD + 3 * ROW + 6))
+	if card(c, v.dip(HEAD + 3 * ROW + 6)) {
 		card_head(c, "Gate", HEAD, on = pr.gate_on)
 		off := !pr.gate_on
 		out := setting(c, v.id_root("voice"), ROW, {name = "Voice detection", about = "Opens only for speech, not keys or fans", on = &pr.gate_voice, off = off})
@@ -354,13 +358,14 @@ page_advanced :: proc(c: ^v.Context, p: ^Panel, m: ^Panel_Model, res: ^Panel_Res
 		res.params |= setting(c, v.id_root("strictness"), ROW, {name = "Strictness", about = "How sure it must be that you're talking", value = &pr.gate_voice_thresh, off = off || !pr.gate_voice, line = true, slider = {lo = 0.05, hi = 0.95, step = 0.05, mul = 100, unit = "%", def = d.gate_voice_thresh}}).slid
 		res.params |= setting(c, v.id_root("gate release"), ROW, {name = "Release", about = "How long it stays open after you stop", value = &pr.gate_release_ms, off = off, line = true, slider = {lo = 10, hi = 1000, step = 10, unit = " ms", def = d.gate_release_ms}}).slid
 	}
-	card(c, v.fill())
-	card_head(c, "Compressor", HEAD, on = pr.comp_on)
-	off := !pr.comp_on
-	res.params |= setting(c, v.id_root("ratio"), ROW, {name = "Ratio", about = "How hard loud parts are pulled down", value = &pr.comp_ratio, off = off, slider = {lo = 1, hi = 10, step = 0.1, unit = ":1", def = d.comp_ratio}}).slid
-	res.params |= setting(c, v.id_root("makeup"), ROW, {name = "Makeup gain", about = "Brings the level back up after compression", value = &pr.comp_makeup_db, off = off, line = true, slider = {lo = 0, hi = 24, step = 0.5, unit = " dB", def = d.comp_makeup_db}}).slid
-	res.params |= setting(c, v.id_root("attack"), ROW, {name = "Attack", about = "How fast it reacts to a loud sound", value = &pr.comp_attack_ms, off = off, line = true, slider = {lo = 0.5, hi = 100, step = 0.5, unit = " ms", def = d.comp_attack_ms}}).slid
-	res.params |= setting(c, v.id_root("comp release"), ROW, {name = "Release", about = "How fast it lets go once it's quiet", value = &pr.comp_release_ms, off = off, line = true, slider = {lo = 10, hi = 1000, step = 10, unit = " ms", def = d.comp_release_ms}}).slid
+	if card(c, v.fill()) {
+		card_head(c, "Compressor", HEAD, on = pr.comp_on)
+		off := !pr.comp_on
+		res.params |= setting(c, v.id_root("ratio"), ROW, {name = "Ratio", about = "How hard loud parts are pulled down", value = &pr.comp_ratio, off = off, slider = {lo = 1, hi = 10, step = 0.1, unit = ":1", def = d.comp_ratio}}).slid
+		res.params |= setting(c, v.id_root("makeup"), ROW, {name = "Makeup gain", about = "Brings the level back up after compression", value = &pr.comp_makeup_db, off = off, line = true, slider = {lo = 0, hi = 24, step = 0.5, unit = " dB", def = d.comp_makeup_db}}).slid
+		res.params |= setting(c, v.id_root("attack"), ROW, {name = "Attack", about = "How fast it reacts to a loud sound", value = &pr.comp_attack_ms, off = off, line = true, slider = {lo = 0.5, hi = 100, step = 0.5, unit = " ms", def = d.comp_attack_ms}}).slid
+		res.params |= setting(c, v.id_root("comp release"), ROW, {name = "Release", about = "How fast it lets go once it's quiet", value = &pr.comp_release_ms, off = off, line = true, slider = {lo = 10, hi = 1000, step = 10, unit = " ms", def = d.comp_release_ms}}).slid
+	}
 }
 
 // "Microphone (Yeti Stereo Microphone)" shows as "Yeti Stereo Microphone": Windows wraps the

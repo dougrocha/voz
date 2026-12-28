@@ -21,90 +21,94 @@ page_settings :: proc(c: ^v.Context, p: ^Panel, m: ^Panel_Model, res: ^Panel_Res
 	app_rows: f32 = m.autostart_allowed ? 2 : 1
 	row_h := (CONTENT_H - 16 - 3 * (SETTINGS_HEAD + 6)) / (5 + app_rows)
 	inks := pal(c)
-	{
-		card(c, v.dip(SETTINGS_HEAD + 3 * row_h + 6))
+	if card(c, v.dip(SETTINGS_HEAD + 3 * row_h + 6)) {
 		card_head(c, "Shortcuts", SETTINGS_HEAD)
 		for action in config.Hotkey_Action do shortcut_row(c, p, m, res, action, row_h)
 	}
-	{
-		// Start with Windows only in release builds.
-		card(c, v.dip(SETTINGS_HEAD + app_rows * row_h + 6))
+	// Start with Windows only in release builds.
+	if card(c, v.dip(SETTINGS_HEAD + app_rows * row_h + 6)) {
 		card_head(c, "General", SETTINGS_HEAD)
 		tray, auto := m.close_to_tray, m.start_with_windows
 		if setting(c, v.id_root("tray"), row_h, {name = "Close to tray", on = &tray}).switched do res.close_to_tray_flip = true
 		if m.autostart_allowed && setting(c, v.id_root("autostart"), row_h, {name = "Start with Windows", on = &auto, line = true}).switched do res.autostart_flip = true
 	}
 	// What this is, and the file behind it: EQ band types and anything else not on a page live there.
-	card(c, v.fill())
-	card_head(c, "About", SETTINGS_HEAD)
-	{
-		v.row(c, 0, {width = v.fill(), height = v.dip(row_h), pad = v.pad_xy(CARD_PAD, 0), align = .Center})
-		text(c, "voz", c.theme.text[.Body], inks.text, v.fill())
-		text(c, VOZ_VERSION, c.theme.text[.Body], inks.sub)
+	if card(c, v.fill()) {
+		card_head(c, "About", SETTINGS_HEAD)
+		if v.row(c, {width = v.fill(), height = v.dip(row_h), pad = v.pad_xy(CARD_PAD, 0), align = .Center}) {
+			text(c, "voz", c.theme.text[.Body], inks.text, v.fill())
+			text(c, VOZ_VERSION, c.theme.text[.Body], inks.sub)
+		}
+		if v.row(c, {width = v.fill(), height = v.dip(row_h), pad = v.pad_xy(CARD_PAD, 0), gap = 12, align = .Center}) {
+			rule(c)
+			text(c, "Config file", c.theme.text[.Body], inks.text)
+			text(c, "EQ band types and other options", c.theme.text[.Caption], inks.sub, v.fill())
+			if v.button(c, "Open").clicked do res.open_config = true
+		}
 	}
-	v.row(c, 0, {width = v.fill(), height = v.dip(row_h), pad = v.pad_xy(CARD_PAD, 0), gap = 12, align = .Center})
-	rule(c)
-	text(c, "Config file", c.theme.text[.Body], inks.text)
-	text(c, "EQ band types and other options", c.theme.text[.Caption], inks.sub, v.fill())
-	if v.button(c, v.id_root("open config"), "Open").clicked do res.open_config = true
 }
 
 @(private)
 shortcut_row :: proc(c: ^v.Context, p: ^Panel, m: ^Panel_Model, res: ^Panel_Result, action: config.Hotkey_Action, height: f32) {
 	inks := pal(c)
-	v.row(c, 0, {width = v.fill(), height = v.dip(height), pad = v.pad_xy(10, 3)})
-	if action != min(config.Hotkey_Action) do rule(c)
-	b := v.row(c, v.id_root("shortcut", int(action)), {
-		flags = {.Clickable, .Focusable}, width = v.fill(), height = v.fill(), pad = v.pad_xy(CARD_PAD - 10, 0), gap = 12, align = .Center,
-	})
-	b.ring = .Inside
-	s := v.signal(c, b)
-	mine := p.capturing && p.capture_action == action
-	if s.clicked {
-		if mine do p.capturing = false
-		else {
-			p.capturing, p.capture_action, p.capture_mods, p.capture_refused = true, action, {}, false
-			v.focus(c, b.id, c.focus_ring)
+	if v.row(c, {width = v.fill(), height = v.dip(height), pad = v.pad_xy(10, 3)}) {
+		if action != min(config.Hotkey_Action) do rule(c)
+		if v.row(c, {
+			flags = {.Clickable, .Focusable}, width = v.fill(), height = v.fill(), pad = v.pad_xy(CARD_PAD - 10, 0), gap = 12, align = .Center,
+		}, id = v.id_root("shortcut", int(action))) {
+			b := v.parent_box(c)
+			b.ring = .Inside
+			s := v.signal(c, b)
+			mine := p.capturing && p.capture_action == action
+			if s.clicked {
+				if mine do p.capturing = false
+				else {
+					p.capturing, p.capture_action, p.capture_mods, p.capture_refused = true, action, {}, false
+					v.focus(c, b.id, c.focus_ring)
+				}
+			} else if mine && (c.focus != b.id || !c.frame.window_active) {
+				p.capturing = false // a click elsewhere or leaving the window cancels
+			}
+			if p.capturing && p.capture_action == action && !s.clicked do capture_keys(c, b, p, res)
+			mine = p.capturing && p.capture_action == action
+			if mine do b.flags += {.Raw_Keys}
+			b.paint = {fill = v.color_alpha(v.color_mix(inks.card, inks.ctrl_hover, 0.6 + 0.3 * s.down_t), mine ? 1 : s.hot_t), radii = 5}
+
+			hk := m.hotkeys[action]
+			taken := m.hotkey_taken[action] && hk.key != .None
+			text(c, ACTION_TEXT[action], c.theme.text[.Body], inks.text)
+			note, note_ink := "", inks.sub
+			switch {
+			case mine && p.capture_refused: note, note_ink = "Letters need Ctrl, Alt or Win", inks.amber
+			case mine:                      note = "Esc cancels, Backspace clears"
+			case taken:                     note, note_ink = "In use by another app", inks.amber
+			}
+			text(c, note, c.theme.text[.Caption], note_ink, v.fill(), .End)
+
+			// Always a key cap, so every row looks clickable.
+			buf: [64]u8
+			keys, tail: string
+			ink, line := inks.text, v.color_mix(inks.card, inks.text, 0.18 + 0.14 * s.hot_t)
+			switch {
+			case mine:
+				keys = hotkey_text({mods = p.capture_mods}, buf[:], true)
+				if p.capture_mods != {} do tail = "key" // the part still to come, dimmed
+				line = inks.accent
+			case hk.key == .None:
+				keys, ink = "Not set", inks.sub
+			case:
+				keys = hotkey_text(hk, buf[:])
+				if taken do line = inks.amber // amber only for a conflict
+			}
+			if v.row(c, {width = v.fit(min = 128), height = v.dip(30), pad = v.pad_xy(14, 0), justify = .Center, align = .Center}) {
+				cap := v.parent_box(c)
+				cap.paint = {fill = inks.ctrl, stroke = line, stroke_width = mine ? 2 : 1, radii = 5}
+				text(c, keys, c.theme.text[.Body], ink)
+				if tail != "" do text(c, tail, c.theme.text[.Body], inks.faint)
+				v.box_describe(b, .Key_Recorder, ACTION_TEXT[action], keys)
+			}
 		}
-	} else if mine && (c.focus != b.id || !c.frame.window_active) {
-		p.capturing = false // a click elsewhere or leaving the window cancels
 	}
-	if p.capturing && p.capture_action == action && !s.clicked do capture_keys(c, b, p, res)
-	mine = p.capturing && p.capture_action == action
-	if mine do b.flags += {.Raw_Keys}
-	b.paint = {fill = v.color_alpha(v.color_mix(inks.card, inks.ctrl_hover, 0.6 + 0.3 * s.down_t), mine ? 1 : s.hot_t), radii = 5}
-
-	hk := m.hotkeys[action]
-	taken := m.hotkey_taken[action] && hk.key != .None
-	text(c, ACTION_TEXT[action], c.theme.text[.Body], inks.text)
-	note, note_ink := "", inks.sub
-	switch {
-	case mine && p.capture_refused: note, note_ink = "Letters need Ctrl, Alt or Win", inks.amber
-	case mine:                      note = "Esc cancels, Backspace clears"
-	case taken:                     note, note_ink = "In use by another app", inks.amber
-	}
-	text(c, note, c.theme.text[.Caption], note_ink, v.fill(), .End)
-
-	// Always a key cap, so every row looks clickable.
-	buf: [64]u8
-	keys, tail: string
-	ink, line := inks.text, v.color_mix(inks.card, inks.text, 0.18 + 0.14 * s.hot_t)
-	switch {
-	case mine:
-		keys = hotkey_text({mods = p.capture_mods}, buf[:], true)
-		if p.capture_mods != {} do tail = "key" // the part still to come, dimmed
-		line = inks.accent
-	case hk.key == .None:
-		keys, ink = "Not set", inks.sub
-	case:
-		keys = hotkey_text(hk, buf[:])
-		if taken do line = inks.amber // amber only for a conflict
-	}
-	cap := v.row(c, 0, {width = v.fit(min = 128), height = v.dip(30), pad = v.pad_xy(14, 0), justify = .Center, align = .Center})
-	cap.paint = {fill = inks.ctrl, stroke = line, stroke_width = mine ? 2 : 1, radii = 5}
-	text(c, keys, c.theme.text[.Body], ink)
-	if tail != "" do text(c, tail, c.theme.text[.Body], inks.faint)
-	v.box_describe(b, .Key_Recorder, ACTION_TEXT[action], keys)
 }
 
 @(private)

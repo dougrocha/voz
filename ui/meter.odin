@@ -62,11 +62,12 @@ meter :: proc(c: ^v.Context, p: ^Panel, m: ^Panel_Model, res: ^Panel_Result) {
 		muted = m.muted, waiting = !m.muted && panel_out_muted(m),
 	}
 	b.draw_data, b.draw = d, meter_draw
-	v.within(c, b)
-	link := link_now(c)
-	// Gate first so the compressor wins on overlap.
-	res.params |= threshold(c, v.id_root("gate line"), "Gate", &pr.gate_thresh_db, def.gate_thresh_db, pr.gate_on && !pr.bypass, link == .Gate)
-	res.params |= threshold(c, v.id_root("comp line"), "Comp", &pr.comp_thresh_db, def.comp_thresh_db, pr.comp_on && !pr.bypass, link == .Comp)
+	if v.within(c, b) {
+		link := link_now(c)
+		// Gate first so the compressor wins on overlap.
+		res.params |= threshold(c, v.id_root("gate line"), "Gate", &pr.gate_thresh_db, def.gate_thresh_db, pr.gate_on && !pr.bypass, link == .Gate)
+		res.params |= threshold(c, v.id_root("comp line"), "Comp", &pr.comp_thresh_db, def.comp_thresh_db, pr.comp_on && !pr.bypass, link == .Comp)
+	}
 }
 
 @(private)
