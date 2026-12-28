@@ -351,16 +351,21 @@ panel_model :: proc(w: ^View) -> (m: Panel_Model) {
 		close_to_tray = !s.cfg.close_quits, start_with_windows = s.cfg.start_with_windows, autostart_allowed = config.AUTOSTART_ALLOWED,
 	}
 	m.capture, m.capture_sel = name_list(w.capture_names[:], default_label(w.default_bufs[0][:], capture), capture, &s.cfg.devices.capture)
+	m.capture_saved, m.playback_saved = config.name_string(&s.cfg.devices.capture), config.name_string(&s.cfg.devices.playback)
 	m.playback, m.playback_sel = name_list(w.playback_names[:], "Auto (VB-Cable)", playback, &s.cfg.devices.playback, cable_count(playback) == 1)
+	// The one cable is left out of the list, because Auto is that cable.
+	if m.playback_sel < 0 && cable_count(playback) == 1 && audio.is_cable_input(m.playback_saved) do m.playback_sel = 0
 	m.monitor = {
 		on = &s.cfg.monitor.on, volume_db = &s.cfg.monitor.volume_db,
 		status = line_text(&s.monitor_text), status_kind = s.monitor_kind,
+		saved = config.name_string(&s.cfg.monitor.device),
 	}
 	m.monitor.devices, m.monitor.sel = name_list(w.monitor_names[:], default_label(w.default_bufs[1][:], playback), playback, &s.cfg.monitor.device, true)
 	return
 }
 
-// A dropdown's items: first, then the device names, with the saved one selected (else first).
+// A dropdown's items: first, then the device names, with the saved one selected: first when no name is
+// saved, -1 when the saved device is not in the list, so that picking the first is still a change.
 // no_cable leaves out VB-Cable inputs: monitoring into the cable would double the voice in calls.
 @(private)
 name_list :: proc(buf: []string, first: string, devs: []audio.Device_Info, saved: ^config.Name, no_cable := false) -> (names: []string, sel: int) {
@@ -374,8 +379,9 @@ name_list :: proc(buf: []string, first: string, devs: []audio.Device_Info, saved
 	}
 	names = buf[:n]
 	want := config.name_string(saved)
-	if len(want) > 0 do for name, i in names[1:] do if name == want do sel = i + 1
-	return
+	if len(want) == 0 do return
+	for name, i in names[1:] do if name == want do return names, i + 1
+	return names, -1
 }
 
 // "Default (Yeti Stereo Microphone)": the list's first entry, naming what it follows now.

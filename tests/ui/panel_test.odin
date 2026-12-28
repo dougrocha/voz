@@ -88,6 +88,19 @@ device_list_pick :: proc(t: ^testing.T) {
 	testing.expect(t, !key(r, .Escape).hide && r.panel.page == .Main, "on another page Esc goes back to Main first")
 }
 
+// With the saved device gone, no entry is checked and the first one can be picked.
+@(test)
+device_list_pick_first_when_saved_is_gone :: proc(t: ^testing.T) {
+	r := rig_make()
+	defer rig_free(r)
+	r.model.playback_sel, r.model.playback_saved = -1, "USB Headset"
+	frame(r)
+	click(r, middle(box(t, r, .Combo, "Output")))
+	frame(r)
+	res := click(r, middle(box(t, r, .Menu_Item, "Auto (VB-Cable)")))
+	testing.expect_value(t, res.playback, 0)
+}
+
 // Dragging an EQ point moves its band; scrolling over it changes its width.
 @(test)
 eq_point_drag_and_scroll :: proc(t: ^testing.T) {
